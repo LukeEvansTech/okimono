@@ -11,8 +11,8 @@ cluster's model-stack documentation.
   so a mail client can load photos.
 - `prometheusrule.yaml` carries the two alerts every collector has. Set the age threshold from
   the schedule.
-- The 1Password item is still named `toys`, the app's first name: other apps read the mail
-  address from it. It needs `PUSHOVER_USER_KEY`, `PUSHOVER_APP_TOKEN` and `TOYS_MAIL_TO`.
+- The 1Password item `okimono` needs `PUSHOVER_USER_KEY`, `PUSHOVER_APP_TOKEN` and
+  `OKIMONO_MAIL_TO`.
 
 ## Releasing a new version
 
@@ -291,11 +291,10 @@ spec:
         # A scoped model key (virtualkey.yaml), mirrored to the litellm item by its PushSecret.
         OKIMONO_LLM_KEY: "{{ .LITELLM_OKIMONO_API_KEY }}"
         # The address stays in the vault.
-        OKIMONO_MAIL_TO: "{{ .TOYS_MAIL_TO }}"
+        OKIMONO_MAIL_TO: "{{ .OKIMONO_MAIL_TO }}"
   dataFrom:
     - extract:
-        # The item keeps the app's first name.
-        key: toys
+        key: okimono
     - extract:
         key: litellm
 ```
