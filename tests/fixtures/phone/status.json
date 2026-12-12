@@ -45,7 +45,7 @@
       "tone": "ok"
     },
     {
-      "label": "Last success",
+      "label": "Last delivered",
       "value": null,
       "at": "2026-01-02T07:03:10Z",
       "tone": "plain"
