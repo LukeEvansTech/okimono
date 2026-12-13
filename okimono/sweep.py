@@ -705,4 +705,17 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
     except Exception as e:  # pylint: disable=broad-exception-caught
         log.exception("sweep crashed")
         runs.finish(db, run_id, status="failed", error=type(e).__name__)
+        if notify_on:
+            # Says why at once; the cluster's alert on the age of the last success is the net
+            # under it. The error's name only: its message may quote a shop.
+            notify.send(
+                s.common.apprise_urls,
+                "Problem: the sweep crashed",
+                type(e).__name__,
+                s.common.link("/runs"),
+                "Open the runs",
+                db=db,
+                common=s.common,
+                collapse="sweep-crashed",
+            )
     return run_id

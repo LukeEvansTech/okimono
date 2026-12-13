@@ -26,8 +26,6 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
   shops list) and `load` (the collection and the likes, which are never in the repository).
 - **The Collection grid is the app's own cell**, not the shared picture grid: a piece shows its
   number, date, maker, seller, price and state, and the shared cell holds one caption.
-- **A crashed sweep sends no alert of its own.** The rule below stands: the cluster alerts on the
-  age of the last success, and a daily sweep that fails is caught by that.
 
 ## Review rules
 
@@ -44,7 +42,9 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
   a browser's handshake or User-Agent, a rendered browser, proxy rotation and captcha solving
   are all allowed for a source that refuses a plain fetch. Use the lightest one that works. A
   source that stays blocked is recorded as failed and shown in coverage.
-- **Every scheduled pipeline alerts on the age of its last success**, not on errors or liveness.
+- **Every scheduled pipeline has two alerts.** The cluster alerts on the age of its last success,
+  not on errors or liveness. The app itself sends `Problem: the sweep crashed` when a sweep
+  raises, which says why at once; the cluster's alert is the net under it.
 - **Nothing unjudged is shown.** A listing has a page, a place on New and a place in the mail
   only once the model has answered and did not drop it. A listing the model did not answer for
   is not marked seen; a keyword hit hides a listing before any model call.

@@ -156,6 +156,24 @@ def test_the_alert_goes_to_the_phones_with_the_same_words(env, monkeypatch):
     ]
 
 
+def test_a_crashed_sweep_says_so_at_once_unless_told_not_to(env, monkeypatch):
+    s, db, _, alerts, client = setup(env, monkeypatch)
+
+    def boom(*_a, **_k):
+        raise RuntimeError("a shop's own words")
+
+    monkeypatch.setattr(sweep.twins, "backfill", boom)
+    sweep.run(db, s, notify_on=False)
+    assert not alerts
+    run = sweep.run(db, s)
+    assert db.one("SELECT status, error FROM runs WHERE id = ?", run)["error"] == "RuntimeError"
+    # the error's name, never its message; the link is the Runs page
+    assert [a[1:4] for a in alerts] == [
+        ("Problem: the sweep crashed", "RuntimeError", "https://okimono.example.test/runs")
+    ]
+    assert [n["title"] for n in alert_rows(client)] == ["Problem: the sweep crashed"]
+
+
 def test_a_sweep_outside_the_web_process_keeps_its_alert_once(env, monkeypatch):
     s, db, state, alerts, client = setup(env, monkeypatch)
     apple = apple_answers(monkeypatch)
