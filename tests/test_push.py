@@ -172,6 +172,10 @@ def test_a_crashed_sweep_says_so_at_once_unless_told_not_to(env, monkeypatch):
         ("Problem: the sweep crashed", "RuntimeError", "https://okimono.example.test/runs")
     ]
     assert [n["title"] for n in alert_rows(client)] == ["Problem: the sweep crashed"]
+    # and the cluster can see it: the shared metrics carry the failed run
+    body = client.get("/metrics").text
+    assert 'fieldkit_run_last_status{status="failed"} 1' in body
+    assert "fieldkit_run_last_failure_timestamp_seconds " in body
 
 
 def test_a_sweep_outside_the_web_process_keeps_its_alert_once(env, monkeypatch):
