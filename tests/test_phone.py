@@ -381,6 +381,13 @@ def test_a_listing_is_rated_from_the_phone(made):
         client.delete("/api/v1/listings/1/vote").json() == {"vote": None}
         and votes.of(db, [2]) == {}
     )
+    # both rated before they were linked: either one's page edits the one rating, and the
+    # other is gone
+    votes.put(db, 1, "good")
+    votes.put(db, 2, "good")
+    bad = client.put("/api/v1/listings/2/vote", json={"rating": "bad", "reasons": []})
+    assert bad.json()["vote"]["rating"] == "bad" and list(votes.of(db, [1, 2])) == [1]
+    assert [c["id"] for c in client.get("/api/v1/today").json()["groups"][0]["items"]] == [7]
     client.post("/listing/1/vote", data={"rating": "good"})
     assert [c["id"] for c in client.get("/api/v1/today").json()["groups"][0]["items"]] == [1, 7]
     votes.clear(db, 2)

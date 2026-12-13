@@ -151,7 +151,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         if not votes.shown(db, listing_id):
             raise pages.not_found("Listing not found", "Open New", "/new")
         try:
-            votes.click(db, views.rated_id(db, listing_id), rating)
+            votes.click(db, views.rated_id(db, listing_id, settle=True), rating)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         # Back to the card that was rated on the list, or to the listing's own page.

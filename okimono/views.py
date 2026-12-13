@@ -70,19 +70,27 @@ def parcel_line(p: dict) -> str:
     return " · ".join(parts)
 
 
-def _holder(listing_id: int, shops: list[dict], rated: dict[int, dict]) -> int:
-    """Which listing of a statue holds the rating asked for by this one: itself, or else
-    another shop's, rated before the two were linked. One statue reads as one rating."""
-    ids = [m["id"] for m in shops]
-    return listing_id if listing_id in rated else next((i for i in ids if i in rated), listing_id)
+def _holder(shops: list[dict], rated: dict[int, dict], alone: int) -> int:
+    """Which listing of a statue holds its rating: the first of its listings that is rated
+    (the card's own comes first), whichever one is asked about. A listing not in a group is
+    its own. One statue reads as one rating, though two of its listings may each have been
+    rated before they were linked."""
+    return next((m["id"] for m in shops if m["id"] in rated), shops[0]["id"] if shops else alone)
 
 
-def rated_id(db: DB, listing_id: int) -> int:
-    """The listing a rating of this one is read from and written to (see ``_holder``)."""
+def rated_id(db: DB, listing_id: int, settle: bool = False) -> int:
+    """The listing a rating of this one is read from and written to (see ``_holder``). A
+    write passes ``settle``, which clears any other rating in the statue, so what is set or
+    cleared is all there is."""
     row = db.one("SELECT * FROM listings WHERE id = ?", listing_id)
     cards = twins.cards(db, [dict(row)]) if row else []
     shops = cards[0]["shops"] if cards else []
-    return _holder(listing_id, shops, votes.of(db, [m["id"] for m in shops]))
+    held = _holder(shops, votes.of(db, [m["id"] for m in shops]), listing_id)
+    if settle:
+        for m in shops:
+            if m["id"] != held:
+                votes.clear(db, m["id"])
+    return held
 
 
 def _cards(db: DB, rows: list, hide_bad: bool = True) -> dict[str, list[dict]]:
@@ -93,7 +101,7 @@ def _cards(db: DB, rows: list, hide_bad: bool = True) -> dict[str, list[dict]]:
     # shortcut: a rating shows on the listing that stood for the statue when it was rated;
     # key it by the statue if a group's first listing ever changes under a rating.
     rated = votes.of(db, [m["id"] for r in cards for m in r["shops"]])
-    cards = [r | {"vote": rated.get(_holder(r["id"], r["shops"], rated))} for r in cards]
+    cards = [r | {"vote": rated.get(_holder(r["shops"], rated, r["id"]))} for r in cards]
     if hide_bad:
         cards = [r for r in cards if (r["vote"] or {}).get("rating") != "bad"]
     return {
