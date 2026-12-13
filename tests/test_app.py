@@ -657,6 +657,8 @@ def test_pages_health_and_metrics(env):
     assert client.get("/health").json()["ok"] is True
     body = client.get("/metrics").text
     assert "okimono_listings 3" in body and "okimono_last_success_timestamp_seconds 0" not in body
+    # the series every app shares, from the ledger and the schedule
+    assert "fieldkit_schedule_interval_seconds 86400" in body and "fieldkit_run_last_items" in body
     assert client.get("/img/..%2Fokimono.db").status_code == 404
 
 
