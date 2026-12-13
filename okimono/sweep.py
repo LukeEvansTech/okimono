@@ -246,7 +246,9 @@ def judge_new(db: DB, s: Settings, model: LLM, prof: dict, new: list[collect.Ite
             continue
         r.update(dropped=0, liked=liked, reason=reason, photo=name)
         out["picks" if liked >= 2 else "rest"].append(r)
-    out["picks"].sort(key=lambda r: -r["liked"])
+    out["picks"].sort(
+        key=lambda r: (profile.rank(f"{r['name']} {r['tags']} {r['url']}", prof), -r["liked"])
+    )
     return out
 
 
