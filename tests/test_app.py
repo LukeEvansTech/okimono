@@ -594,7 +594,11 @@ def test_a_piece_shows_its_photo_and_keeps_it_when_the_records_are_reloaded(env,
     collection.replace(db, records)
     name = collection.find(db)[0]["photo"]
     assert name and f"/img/{name}" in client.get("/").text
-    assert client.get(f"/img/{name}").status_code == 200
+    got = client.get(f"/img/{name}")
+    assert got.status_code == 200
+    assert got.headers["cache-control"] == "private, max-age=31536000, immutable"
+    again = client.get(f"/img/{name}", headers={"If-None-Match": got.headers["etag"]})
+    assert again.status_code == 304 and not again.content
     # A link replaces the photo once it is fetched; a link that is not https is refused.
     monkeypatch.setattr("okimono.web.images.download", lambda *a, **k: "fetched.jpg")
     links = json.dumps({"S001": "https://shop.example/a.jpg"})
