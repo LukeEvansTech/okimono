@@ -117,15 +117,18 @@ def waiting(db: DB) -> int:
     return int(db.one("SELECT COUNT(*) n FROM listings WHERE judged IS NULL")["n"])
 
 
-def listing(db: DB, s: Settings, listing_id: int) -> dict | None:
+def listing(db: DB, s: Settings, listing_id: int, wait: bool = True) -> dict | None:
     """One listing's page, or None when it has none. Opening it may read the shop's page (see
-    ``sweep.fill_detail``)."""
+    ``sweep.fill_detail``), which takes a while; with ``wait`` off it shows what is stored."""
     r = db.one("SELECT * FROM listings WHERE id = ?", listing_id)
     # An unjudged or dropped listing has no page: its photos have not been cleared.
     if r is None or r["judged"] is None or r["dropped"]:
         return None
     c = s.common
-    detail = sweep.fill_detail(db, s, LLM(c.llm_url, c.llm_key, c.llm_model), dict(r))
+    if wait:
+        detail = sweep.fill_detail(db, s, LLM(c.llm_url, c.llm_key, c.llm_model), dict(r))
+    else:
+        detail = json.loads(r["detail"]) if r["detail"] else {}
     if detail.get("dropped"):  # a photo on its own page was not clear
         return None
     return {

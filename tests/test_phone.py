@@ -4,6 +4,7 @@ phone app decodes copies of the same files. Every name, shop and price here is m
 import datetime as dt
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -210,6 +211,40 @@ def test_what_is_not_shown_has_no_answer(made):
     assert client.get("/api/v1/listings/one").status_code == 422
     text = client.get("/api/v1/new/other").text
     assert "javascript:" not in text and "Hidden one" not in text and "Not judged" not in text
+
+
+def test_a_listing_opens_at_once_and_its_shop_page_is_read_behind_it(made, monkeypatch):
+    client, db, _ = made
+    seed(db)
+    listing(
+        db, 10, "Sample Figures", "Gull at dawn", 2, detail="", first_seen="2026-01-01 06:00:00"
+    )
+    listing(
+        db, 11, "Sample Figures", "Gull at dusk", 2, detail="", first_seen="2026-01-01 06:00:00"
+    )
+    go, asked = threading.Event(), []
+
+    def fill(db, _s, _model, r):
+        asked.append(r["id"])
+        assert go.wait(5)
+        if r["id"] == 10:  # 11's page could not be read
+            whole = {"photos": ["d10a.jpg"], "text": "Resin.", "complete": True, "tries": 1}
+            db.run("UPDATE listings SET detail = ? WHERE id = 10", json.dumps(whole))
+
+    monkeypatch.setattr(sweep, "fill_detail", fill)
+    first = client.get("/api/v1/listings/10").json()
+    assert first["reading"] == phone.READING and first["photos"] == ["/img/p10.jpg"]
+    assert client.get("/api/v1/listings/10").json()["reading"] and asked == [10]  # one read
+    assert client.get("/api/v1/listings/11").json()["reading"]
+    go.set()
+    for path in ("/api/v1/listings/10", "/api/v1/listings/11"):
+        end = time.monotonic() + 5
+        while (got := client.get(path).json())["reading"] and time.monotonic() < end:
+            time.sleep(0.01)
+        assert got["reading"] == "", path
+    assert client.get("/api/v1/listings/10").json()["photos"] == ["/img/d10a.jpg"]
+    # a page that could not be read is not read again on the next ask
+    assert sorted(asked) == [10, 11]
 
 
 def test_nothing_loaded_yet_is_said_so(made):

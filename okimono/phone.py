@@ -4,16 +4,23 @@ pages' own ``/img/<name>``, sent as paths on this server."""
 
 from __future__ import annotations
 
+import threading
+import time
 from typing import Any, Callable
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fieldkit import api, scheduler
 from fieldkit.db import DB
+from fieldkit.llm import LLM
 from pydantic import BaseModel
 
-from . import collection, profile, views, votes
+from . import collection, profile, sweep, views, votes
 from .config import Settings
+
+READING = "Reading the shop's page for more photos and what it says."
+# Seconds before a shop's page that could not be read is tried again.
+RETRY = 600
 
 
 class Characters(BaseModel):
@@ -137,9 +144,40 @@ def mount(  # pylint: disable=too-many-locals
             raise api.Problem(404, "New has no part by that name.")
         return window(views.new_cards(db)[group], page, card)
 
+    reading: set[int] = set()
+    tried: dict[int, float] = {}
+    lock = threading.Lock()
+
+    def read_later(r: dict) -> bool:
+        """Read the listing's own page off the request, one read a listing at a time; whether
+        one is running. A read that left the page unread is not started again for ten minutes,
+        so a phone that keeps asking cannot keep a shop busy."""
+        lid = r["id"]
+        with lock:
+            if lid in reading:
+                return True
+            if sweep.detail_done(r) or time.monotonic() - tried.get(lid, -RETRY) < RETRY:
+                return False
+            reading.add(lid)
+            tried[lid] = time.monotonic()
+
+        def work() -> None:
+            try:
+                c = s.common
+                sweep.fill_detail(db, s, LLM(c.llm_url, c.llm_key, c.llm_model), r)
+            finally:
+                with lock:
+                    reading.discard(lid)
+
+        threading.Thread(target=work, daemon=True).start()
+        return True
+
     @app.get("/api/v1/listings/{listing_id}")
     def one_listing(listing_id: int) -> dict[str, Any]:
-        shown = views.listing(db, s, listing_id)
+        row = db.one("SELECT * FROM listings WHERE id = ?", listing_id)
+        # Before the read below, so a read that ends in between only costs one more ask.
+        busy = bool(row) and votes.shown(db, listing_id) and read_later(dict(row))
+        shown = views.listing(db, s, listing_id, wait=False)
         if shown is None:
             raise api.Problem(404, "No listing by that id, or it is no longer shown.")
         r = dict(shown["r"])
@@ -151,6 +189,8 @@ def mount(  # pylint: disable=too-many-locals
             "facts": [{"label": k, "value": v} for k, v in shown["facts"]],
             "photos": [photo(p) for p in shown["photos"]],
             "photos_note": "" if shown["photos"] else views.NO_PHOTOS,
+            # Not empty while the shop's page is being read: the phone asks again shortly.
+            "reading": READING if busy else "",
             "text": [line for line in shown["text"].splitlines() if line.strip()],
             "tags": shown["tags"],
         }
