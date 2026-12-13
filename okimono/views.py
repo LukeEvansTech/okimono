@@ -78,13 +78,17 @@ def _cards(db: DB, rows: list, hide_bad: bool = True) -> dict[str, list[dict]]:
     # shortcut: a rating shows on the listing that stood for the statue when it was rated;
     # key it by the statue if a group's first listing ever changes under a rating.
     rated = votes.of(db, [m["id"] for r in cards for m in r["shops"]])
-    cards = [r | {"vote": rated.get(r["id"])} for r in cards]
-    if hide_bad:  # bad on any shop's listing of it: he may have rated it before the two were linked
 
-        def bad(r: dict) -> bool:
-            return any(rated.get(m["id"], {}).get("rating") == "bad" for m in r["shops"])
+    def vote(r: dict) -> dict | None:
+        # The card's own listing's, or else another shop's: he may have rated that one before
+        # the two were linked. A rating set on the card then takes over from it.
+        return rated.get(r["id"]) or next(
+            (rated[m["id"]] for m in r["shops"] if m["id"] in rated), None
+        )
 
-        cards = [r for r in cards if not bad(r)]
+    cards = [r | {"vote": vote(r)} for r in cards]
+    if hide_bad:
+        cards = [r for r in cards if (r["vote"] or {}).get("rating") != "bad"]
     return {
         "picks": [r for r in cards if (r["liked"] or 0) >= 2],
         "other": [r for r in cards if (r["liked"] or 0) < 2],

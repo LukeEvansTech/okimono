@@ -367,8 +367,13 @@ def test_a_listing_is_rated_from_the_phone(made):
     assert client.delete("/api/v1/listings/7/vote").json() == {"vote": None}
     assert votes.of(db, [7]) == {}
     # bad on the second shop's listing of a statue puts the statue away too
+    votes.clear(db, 1)  # the seed's good on the first listing would stand over it
     votes.put(db, 2, "bad")
     assert [c["id"] for c in client.get("/api/v1/today").json()["groups"][0]["items"]] == [7]
+    # the web page shows that rating on the card, and Good pressed there brings the statue back
+    assert "Thumbs down" in client.get("/today").text
+    client.post("/listing/1/vote", data={"rating": "good"})
+    assert [c["id"] for c in client.get("/api/v1/today").json()["groups"][0]["items"]] == [1, 7]
     votes.clear(db, 2)
     # cleared, it is back
     assert [c["id"] for c in client.get("/api/v1/today").json()["groups"][0]["items"]] == [1, 7]
