@@ -1337,6 +1337,7 @@ def test_the_same_picture_among_the_other_listings_is_one_card_and_no_question(p
     sweep.run(db, s)
     assert subjects(state) == ["Okimono: 0 for you, 1 other new"]
     assert state["questions"] == [] and mailed(db).count("Singularity") == 1
+    assert "\u00a3420.00" in mailed(db) and "\u00a3389.00" in mailed(db)  # both shops shown
     assert db.one("SELECT COUNT(*) n FROM listings WHERE mailed IS NOT NULL")["n"] == 2
 
 

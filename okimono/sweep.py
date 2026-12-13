@@ -256,7 +256,11 @@ def one_per_statue(db: DB, s: Settings, model: LLM, out: dict, pair: bool) -> No
     one of its listings unseen, so it is not lost if its representative is dropped later."""
     if pair:  # also with no pick: a new photo can make an old link a placeholder's
         twins.group(db, s, model, out["picks"], s.twin_cap, out["rest"])
-        out["picks"] = twins.settle(db, out["picks"])
+        # One listing per statue over the whole mail: a pick stands for its statue before any
+        # other listing of it does.
+        kept = {id(r) for r in twins.settle(db, out["picks"] + out["rest"])}
+        for kind in ("picks", "rest"):
+            out[kind] = [r for r in out[kind] if id(r) in kept]
     # One mail carries only so many. The rest stay new, so the next sweep's mail has them.
     for kind, most in (("picks", MAX_PICKS), ("rest", MAX_REST)):
         for r in out[kind][most:]:
@@ -394,13 +398,14 @@ def deliver(db: DB, s: Settings, run_id: int, sorted_: dict, send: bool) -> str:
     gone = {r["id"] for r in db.all("SELECT id FROM listings WHERE dropped = 1")}
     # A dropped listing is not left to stand for its statue: cards picks another member.
     picks = twins.cards(db, sorted_["picks"])
-    # One card per statue among the others too, and none for a statue a pick already shows.
-    picked = {m["id"] for r in picks for m in r["shops"]}
-    rest = [
-        r
-        for r in twins.cards(db, [r for r in sorted_["rest"] if r["id"] not in gone])
-        if not picked & {m["id"] for m in r["shops"]}
-    ]
+    # Another listing stands as itself, with the shops this mail has for its statue beside
+    # it: an older listing of the statue was mailed already, in its own place.
+    rest = []
+    for r in sorted_["rest"]:
+        also = [db.one(BY_KEY, source, key) for source, key in r.get("also", [])]
+        shops = [dict(m) for m in [r, *also] if m and m["id"] not in gone]
+        if shops:
+            rest.append(shops[0] | {"shops": shops})
     if not picks and not rest:
         return "nothing new"
     day = today(c.timezone)
@@ -414,12 +419,7 @@ def deliver(db: DB, s: Settings, run_id: int, sorted_: dict, send: bool) -> str:
         subject,
         f"{len(picks)} for you, {len(rest)} other new",
     )
-    owned = list(
-        dict.fromkeys(
-            [m["id"] for r in picks + rest for m in r["shops"]]
-            + [r["id"] for r in sorted_["rest"] if r["id"] not in gone]
-        )
-    )
+    owned = list(dict.fromkeys(m["id"] for r in picks + rest for m in r["shops"]))
     saved = {"subject": subject, "html": web, "ids": owned}
     db.put(LAST_MAIL, saved | {"at": runs.now(), "sent": False})
     if not send or not c.mail_on:
@@ -501,6 +501,9 @@ WAITING = (
     "SELECT * FROM listings l WHERE judged IS NULL AND judged_as = '' AND dropped = 0"
     " AND EXISTS (SELECT 1 FROM seen x WHERE x.source = l.source AND x.key = l.key) ORDER BY id"
 )
+
+
+BY_KEY = "SELECT * FROM listings WHERE source = ? AND key = ?"
 
 
 def in_order(picks: list[dict], prof: dict) -> list[dict]:
