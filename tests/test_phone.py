@@ -392,3 +392,11 @@ def test_the_last_mail_is_whole_however_old_its_listings(made, monkeypatch):
     assert client.get("/api/v1/new/picks").json()["items"] == []
     groups = client.get("/api/v1/today").json()["groups"]
     assert [[c["id"] for c in g["items"]] for g in groups] == [[1, 7], [4]]
+
+
+def test_today_lists_its_picks_in_the_order_the_mail_did(made):
+    client, db, _ = made
+    seed(db)
+    profile.save(db, LIKES | {"first": ["Gull"]})
+    groups = client.get("/api/v1/today").json()["groups"]
+    assert [[c["id"] for c in g["items"]] for g in groups] == [[7, 1], [4]]

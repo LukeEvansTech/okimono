@@ -9,7 +9,7 @@ from fieldkit import pages
 from fieldkit.db import DB
 from fieldkit.llm import LLM
 
-from . import collection, sweep, twins, votes
+from . import collection, profile, sweep, twins, votes
 from .config import Settings
 
 FACT_LABELS = {
@@ -102,7 +102,10 @@ def last_mail_cards(db: DB) -> dict:
     ids = list(m.get("ids", []))
     marks = ",".join("?" * len(ids))
     rows = db.all(f"{SHOWN} AND id IN ({marks}){NEWEST}", *ids) if ids else []
-    return {"at": m.get("at")} | _cards(db, rows)
+    cards = _cards(db, rows)
+    # The picks in the order the mail listed them.
+    cards["picks"] = sweep.in_order(cards["picks"], profile.load(db))
+    return {"at": m.get("at")} | cards
 
 
 def waiting(db: DB) -> int:
