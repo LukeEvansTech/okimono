@@ -23,6 +23,6 @@
 {{ fkp.page_head("Photo") }}
 <form class="row" method="post" action="/item/{{ i.id }}/photo" enctype="multipart/form-data">
   {{ fkp.file("file", 'Replace it with' if i.photo else 'Add one', "image/*", true) }}
-  <button class="btn" type="submit">Save photo</button>
+  {{ fkp.button("Save photo") }}
 </form>
 {% endblock %}

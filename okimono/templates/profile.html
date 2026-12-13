@@ -16,6 +16,6 @@
   {{ fkp.textarea("never", "Characters you never want, whatever the franchise", p.never | join(', '), 2, spellcheck=false) }}
   {{ fkp.page_head("Notes for the judge") }}
   {{ fkp.textarea("notes", "One note per line, in your own words. A note can rule out a kind of figure.", p.notes | join('\n'), 5) }}
-  <div class="acts wrap"><button class="btn primary" type="submit">Save</button></div>
+  <div class="acts wrap">{{ fkp.button("Save", "primary") }}</div>
 </form>
 {% endblock %}
