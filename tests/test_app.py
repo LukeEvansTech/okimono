@@ -1324,7 +1324,7 @@ def test_a_mail_lists_the_franchises_named_first_in_their_order():
 
 
 def test_picks_are_put_in_that_order_before_by_liking_and_tags_count():
-    prof = profile.clean({"first": ["Caf\u00e9s"]})
+    prof = profile.clean({"first": ["Pok\u00e9mon"]})
     plain = {"name": "A", "tags": "[]", "url": "", "liked": 3}
-    tagged = {"name": "B", "tags": json.dumps(["Caf\u00e9s"]), "url": "", "liked": 2}
+    tagged = {"name": "B", "tags": json.dumps(["Pok\u00e9mon"]), "url": "", "liked": 2}
     assert sweep.in_order([plain, tagged], prof) == [tagged, plain]
