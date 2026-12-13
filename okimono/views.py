@@ -77,10 +77,14 @@ def _cards(db: DB, rows: list, hide_bad: bool = True) -> dict[str, list[dict]]:
     cards = twins.cards(db, [dict(r) for r in rows])
     # shortcut: a rating shows on the listing that stood for the statue when it was rated;
     # key it by the statue if a group's first listing ever changes under a rating.
-    rated = votes.of(db, [r["id"] for r in cards])
+    rated = votes.of(db, [m["id"] for r in cards for m in r["shops"]])
     cards = [r | {"vote": rated.get(r["id"])} for r in cards]
-    if hide_bad:
-        cards = [r for r in cards if (r["vote"] or {}).get("rating") != "bad"]
+    if hide_bad:  # bad on any shop's listing of it: he may have rated it before the two were linked
+
+        def bad(r: dict) -> bool:
+            return any(rated.get(m["id"], {}).get("rating") == "bad" for m in r["shops"])
+
+        cards = [r for r in cards if not bad(r)]
     return {
         "picks": [r for r in cards if (r["liked"] or 0) >= 2],
         "other": [r for r in cards if (r["liked"] or 0) < 2],

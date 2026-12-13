@@ -366,6 +366,10 @@ def test_a_listing_is_rated_from_the_phone(made):
     assert client.get("/listing/7").status_code == 200 and client.get("/today").status_code == 200
     assert client.delete("/api/v1/listings/7/vote").json() == {"vote": None}
     assert votes.of(db, [7]) == {}
+    # bad on the second shop's listing of a statue puts the statue away too
+    votes.put(db, 2, "bad")
+    assert [c["id"] for c in client.get("/api/v1/today").json()["groups"][0]["items"]] == [7]
+    votes.clear(db, 2)
     # cleared, it is back
     assert [c["id"] for c in client.get("/api/v1/today").json()["groups"][0]["items"]] == [1, 7]
 
