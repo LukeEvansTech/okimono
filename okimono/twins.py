@@ -252,15 +252,17 @@ def group(
     backfill(db, s, 1_000_000)  # every listing with a photo counts towards a placeholder
     unlink_placeholders(db)
     pool, asked, linked, capped, failures = recent(db), set(), 0, False, 0
-    shown = {r["id"]: r for r in recent(db, 0)} if others else {}
+    # A photo is compared with every shown listing; the model is asked only about picks.
+    shown = {r["id"]: r for r in recent(db, 0)}
+    everything = list(shown.values())
     for other in others or []:
         if other["id"] in shown:
-            linked += by_photo(db, shown[other["id"]], list(shown.values()))
+            linked += by_photo(db, shown[other["id"]], everything)
     for pick in picks:
         r = next((p for p in pool if p["id"] == pick["id"]), None)
         if r is None:
             continue
-        linked += by_photo(db, r, pool)
+        linked += by_photo(db, r, everything)
         close = candidates(
             r["name"], [(p["id"], p["name"]) for p in pool if p["source"] != r["source"]]
         )
