@@ -156,6 +156,12 @@ def photo(db: DB, s: Settings, listing: dict) -> str:
     return name
 
 
+def detail_done(listing: dict) -> bool:
+    """Whether the listing's own page is read for good: whole, or tried often enough."""
+    old = json.loads(listing["detail"]) if listing["detail"] else {}
+    return bool(old) and (old.get("complete", True) or old.get("tries", 0) >= MAX_DETAIL_TRIES)
+
+
 def fill_detail(db: DB, s: Settings, model: LLM, listing: dict) -> dict:
     """Fetch a listing's own page: every photo at full size, the description, and the facts
     in it. The listing's verdict covered its first photo only, so the page's photos are shown
@@ -163,7 +169,7 @@ def fill_detail(db: DB, s: Settings, model: LLM, listing: dict) -> dict:
     (``{"dropped": True}``). Kept once it is whole; a read that missed a photo or an answer
     is tried again on a later view, a few times. Returns what there is, {} when nothing."""
     old = json.loads(listing["detail"]) if listing["detail"] else {}
-    if old and (old.get("complete", True) or old.get("tries", 0) >= MAX_DETAIL_TRIES):
+    if detail_done(listing):
         return old
     try:
         got = sources.detail(listing["source"], listing["key"], listing["url"], listing["image"])

@@ -117,21 +117,28 @@ def waiting(db: DB) -> int:
     return int(db.one("SELECT COUNT(*) n FROM listings WHERE judged IS NULL")["n"])
 
 
-def listing(db: DB, s: Settings, listing_id: int) -> dict | None:
+def listing(db: DB, s: Settings, listing_id: int, wait: bool = True) -> dict | None:
     """One listing's page, or None when it has none. Opening it may read the shop's page (see
-    ``sweep.fill_detail``)."""
+    ``sweep.fill_detail``), which takes a while; with ``wait`` off it shows what is stored."""
     r = db.one("SELECT * FROM listings WHERE id = ?", listing_id)
     # An unjudged or dropped listing has no page: its photos have not been cleared.
     if r is None or r["judged"] is None or r["dropped"]:
         return None
     c = s.common
-    detail = sweep.fill_detail(db, s, LLM(c.llm_url, c.llm_key, c.llm_model), dict(r))
+    if wait:
+        detail = sweep.fill_detail(db, s, LLM(c.llm_url, c.llm_key, c.llm_model), dict(r))
+    else:
+        detail = json.loads(r["detail"]) if r["detail"] else {}
     if detail.get("dropped"):  # a photo on its own page was not clear
+        return None
+    cards = twins.cards(db, [dict(r)])
+    # Dropped by a read of its page that ended since the row was read: a twin may still show.
+    if not cards or not votes.shown(db, listing_id):
         return None
     return {
         "r": r,
         "vote": votes.of(db, [listing_id]).get(listing_id),
-        "shops": twins.cards(db, [dict(r)])[0]["shops"],
+        "shops": cards[0]["shops"],
         "photos": detail.get("photos") or ([r["photo"]] if r["photo"] else []),
         "facts": [(FACT_LABELS[k], v) for k, v in (detail.get("facts") or {}).items()],
         "text": detail.get("text", ""),
