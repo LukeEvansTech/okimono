@@ -51,7 +51,8 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
 - **What Luke owns, paid and likes is not in this repository.** It is loaded into the database
   (`python -m okimono load`, or the Runs page). Tests use made-up records only.
 - **A rating is Luke's, and only of what is shown.** `votes` holds one per listing: good, or
-  bad with a reason from `votes.REASONS` at least. The page's buttons toggle (`votes.click`),
+  bad, with reasons from `votes.REASONS` or none (the phone's swipe gives none). The page's
+  buttons toggle (`votes.click`),
   the phone sets the end state (`votes.put`), and both refuse a listing with no page. The
   judge is shown the latest `PROMPT_CAP` as examples: they move `like` by one at most and
   never change `drop`. `/today` is the last mail's listings with the buttons; the mail links

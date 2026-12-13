@@ -1,4 +1,4 @@
-"""Luke's own rating of a listing: good, or bad with why. The pages and the phone write it
+"""Luke's own rating of a listing: good, or bad, with why when he says. The pages and the phone write it
 here, and the judge is shown the latest as examples of his taste."""
 
 from __future__ import annotations
@@ -55,14 +55,13 @@ def word(rating: str, reasons: list[str]) -> str:
 
 
 def put(db: DB, listing_id: int, rating: str, reasons: list[str] | tuple[str, ...] = ()) -> None:
-    """Set the rating. Bad needs one reason at least; good carries none."""
+    """Set the rating. Bad may say why or not (a swipe on the phone does not); good carries
+    no reason."""
     if rating not in ("good", "bad"):
         raise ValueError("A rating is good or bad.")
     if set(reasons) - set(REASONS):
         raise ValueError("That is not a reason Okimono knows.")
     kept = [k for k in REASONS if k in reasons] if rating == "bad" else []
-    if rating == "bad" and not kept:
-        raise ValueError("A bad rating needs a reason.")
     db.run(
         "INSERT INTO votes (listing_id, rating, reasons, at, name)"
         " SELECT id, ?, ?, ?, name FROM listings WHERE id = ?"
