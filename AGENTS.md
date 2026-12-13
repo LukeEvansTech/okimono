@@ -17,6 +17,18 @@ holds what the code does not say.
 - Before pushing: `python -m pytest -q`, then black, isort, flake8, pylint, ruff and mypy with
   the configs in `.github/linters/`.
 
+## Different on purpose
+
+Where the app departs from the shared spec (fieldkit `APP.md`), and why:
+
+- **Three commands of its own**, beside `serve`, `sweep` and `push-test`: `backlog` (judge and
+  mail what a shop already listed before the watch began), `twins` (pair up stored listings two
+  shops list) and `load` (the collection and the likes, which are never in the repository).
+- **The Collection grid is the app's own cell**, not the shared picture grid: a piece shows its
+  number, date, maker, seller, price and state, and the shared cell holds one caption.
+- **A crashed sweep sends no alert of its own.** The rule below stands: the cluster alerts on the
+  age of the last success, and a daily sweep that fails is caught by that.
+
 ## Review rules
 
 - **Mark sent only after the send succeeded.** `seen.commit` runs after `deliver` returned
