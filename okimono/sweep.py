@@ -435,7 +435,7 @@ def deliver(db: DB, s: Settings, run_id: int, sorted_: dict, send: bool) -> str:
         photos,
         "Okimono",
     )
-    notify.keep(db, subject, "", result, link=c.link("/mail"))
+    notify.keep(db, subject, "", result, link=c.link("/"))
     if result == "sent":
         db.put(LAST_MAIL, saved | {"at": runs.now(), "sent": True})
         stamp = runs.now()
