@@ -346,7 +346,7 @@ def test_the_last_mail_is_rated_on_its_page(made):
     # the mail's cards only, each with its buttons, showing what is on record
     assert page.count('<form class="rating"') == 3 and "Gull night version" not in page
     assert 'action="/listing/1/vote"' in page and 'value="good" aria-pressed="true"' in page
-    assert "Bad: Not a character I collect, Too expensive" in page
+    assert "Thumbs down: Not a character I collect, Too expensive" in page
     assert '<form class="rating"' not in client.get("/new").text
     form = {"rating": "bad:style", "return": "/today"}
     went = client.post("/listing/7/vote", data=form, follow_redirects=False)
