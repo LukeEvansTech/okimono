@@ -102,7 +102,14 @@ def last_mail_cards(db: DB) -> dict:
     ids = list(m.get("ids", []))
     marks = ",".join("?" * len(ids))
     rows = db.all(f"{SHOWN} AND id IN ({marks}){NEWEST}", *ids) if ids else []
-    return {"at": m.get("at")} | _cards(db, rows)
+    # In the order the mail listed them: a statue stands where its first listing there did.
+    at = {i: n for n, i in reversed(list(enumerate(ids)))}
+
+    def place(card: dict) -> int:
+        return min(at.get(x["id"], len(ids)) for x in card["shops"])
+
+    parts = {k: sorted(v, key=place) for k, v in _cards(db, rows).items()}
+    return {"at": m.get("at")} | parts
 
 
 def waiting(db: DB) -> int:

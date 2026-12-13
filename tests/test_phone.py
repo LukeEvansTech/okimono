@@ -392,3 +392,12 @@ def test_the_last_mail_is_whole_however_old_its_listings(made, monkeypatch):
     assert client.get("/api/v1/new/picks").json()["items"] == []
     groups = client.get("/api/v1/today").json()["groups"]
     assert [[c["id"] for c in g["items"]] for g in groups] == [[1, 7], [4]]
+
+
+def test_today_lists_its_picks_in_the_order_the_mail_did(made):
+    client, db, _ = made
+    seed(db)
+    # the mail listed the duo first, and the statue two shops list by its second listing
+    db.put(sweep.LAST_MAIL, {"ids": [7, 2, 4], "at": "2026-01-02 07:03:00", "sent": True})
+    groups = client.get("/api/v1/today").json()["groups"]
+    assert [[c["id"] for c in g["items"]] for g in groups] == [[7, 1], [4]]
