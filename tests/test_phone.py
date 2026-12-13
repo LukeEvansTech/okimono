@@ -350,6 +350,16 @@ def test_a_listing_is_rated_from_the_phone(made):
     # good replaces it and carries no reason; clearing leaves none
     good = client.put("/api/v1/listings/7/vote", json={"rating": "good", "reasons": ["style"]})
     assert good.json()["vote"] == {"rating": "good", "reasons": [], "word": "Good"}
+    # a swipe on the phone says bad and no more
+    bare = client.put("/api/v1/listings/7/vote", json={"rating": "bad", "reasons": []})
+    assert bare.json()["vote"] == {"rating": "bad", "reasons": [], "word": "Bad"}
+    assert votes.for_prompt(db)[0] == {
+        "name": "Gull and Captain Wren duo",
+        "shop": "Sample Figures",
+        "rating": "bad",
+        "why": [],
+    }
+    assert client.get("/listing/7").status_code == 200 and client.get("/today").status_code == 200
     assert client.delete("/api/v1/listings/7/vote").json() == {"vote": None}
     assert votes.of(db, [7]) == {}
 
@@ -357,7 +367,6 @@ def test_a_listing_is_rated_from_the_phone(made):
 @pytest.mark.parametrize(
     "listing_id, body, status",
     [
-        (7, {"rating": "bad", "reasons": []}, 422),  # bad says why
         (7, {"rating": "bad", "reasons": ["made up"]}, 422),
         (7, {"rating": "great"}, 422),
         (5, {"rating": "good"}, 404),  # dropped: it has no page
