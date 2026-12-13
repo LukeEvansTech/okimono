@@ -70,6 +70,21 @@ def parcel_line(p: dict) -> str:
     return " · ".join(parts)
 
 
+def _holder(listing_id: int, shops: list[dict], rated: dict[int, dict]) -> int:
+    """Which listing of a statue holds the rating asked for by this one: itself, or else
+    another shop's, rated before the two were linked. One statue reads as one rating."""
+    ids = [m["id"] for m in shops]
+    return listing_id if listing_id in rated else next((i for i in ids if i in rated), listing_id)
+
+
+def rated_id(db: DB, listing_id: int) -> int:
+    """The listing a rating of this one is read from and written to (see ``_holder``)."""
+    row = db.one("SELECT * FROM listings WHERE id = ?", listing_id)
+    cards = twins.cards(db, [dict(row)]) if row else []
+    shops = cards[0]["shops"] if cards else []
+    return _holder(listing_id, shops, votes.of(db, [m["id"] for m in shops]))
+
+
 def _cards(db: DB, rows: list, hide_bad: bool = True) -> dict[str, list[dict]]:
     """These listings as cards, one per statue with Luke's rating of it, in New's two parts.
     A statue he rated bad is left out: rating it bad is how he puts it away. Its own page
@@ -78,15 +93,7 @@ def _cards(db: DB, rows: list, hide_bad: bool = True) -> dict[str, list[dict]]:
     # shortcut: a rating shows on the listing that stood for the statue when it was rated;
     # key it by the statue if a group's first listing ever changes under a rating.
     rated = votes.of(db, [m["id"] for r in cards for m in r["shops"]])
-
-    def vote(r: dict) -> dict | None:
-        # The card's own listing's, or else another shop's: he may have rated that one before
-        # the two were linked. A rating set on the card then takes over from it.
-        return rated.get(r["id"]) or next(
-            (rated[m["id"]] for m in r["shops"] if m["id"] in rated), None
-        )
-
-    cards = [r | {"vote": vote(r)} for r in cards]
+    cards = [r | {"vote": rated.get(_holder(r["id"], r["shops"], rated))} for r in cards]
     if hide_bad:
         cards = [r for r in cards if (r["vote"] or {}).get("rating") != "bad"]
     return {
@@ -150,7 +157,7 @@ def listing(db: DB, s: Settings, listing_id: int, wait: bool = True) -> dict | N
         return None
     return {
         "r": r,
-        "vote": votes.of(db, [listing_id]).get(listing_id),
+        "vote": votes.of(db, [held := rated_id(db, listing_id)]).get(held),
         "shops": cards[0]["shops"],
         "photos": detail.get("photos") or ([r["photo"]] if r["photo"] else []),
         "facts": [(FACT_LABELS[k], v) for k, v in (detail.get("facts") or {}).items()],

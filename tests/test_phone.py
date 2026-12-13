@@ -370,8 +370,17 @@ def test_a_listing_is_rated_from_the_phone(made):
     votes.clear(db, 1)  # the seed's good on the first listing would stand over it
     votes.put(db, 2, "bad")
     assert [c["id"] for c in client.get("/api/v1/today").json()["groups"][0]["items"]] == [7]
-    # the web page shows that rating on the card, and Good pressed there brings the statue back
+    # the card and the first listing's page read that one rating and write to it
     assert "Thumbs down" in client.get("/today").text
+    assert client.get("/api/v1/listings/1").json()["vote"]["rating"] == "bad"
+    client.post("/listing/1/vote", data={"rating": "bad:style"})
+    assert votes.of(db, [1, 2]) == {
+        2: {"rating": "bad", "reasons": ["style"], "word": "Bad: Not a style I like"}
+    }
+    assert (
+        client.delete("/api/v1/listings/1/vote").json() == {"vote": None}
+        and votes.of(db, [2]) == {}
+    )
     client.post("/listing/1/vote", data={"rating": "good"})
     assert [c["id"] for c in client.get("/api/v1/today").json()["groups"][0]["items"]] == [1, 7]
     votes.clear(db, 2)
