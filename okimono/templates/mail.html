@@ -41,7 +41,7 @@
               {% if src(r.photo) %}<img src="{{ src(r.photo) }}" width="266" alt="" class="fk-well" style="width:100%;display:block;border-radius:6px;background:{{ d.light.well }}" />{% endif %}
               <div style="font-size:14px;line-height:1.3;margin-top:6px;font-weight:600">{{ r.name }}</div>
             </a>
-            <div class="fk-muted" style="font-size:13px;color:{{ d.light.muted }}">{{ [r.source, r.price] | select | join(' · ') }}</div>
+            {% for x in r.shops or [r] %}<div class="fk-muted" style="font-size:13px;color:{{ d.light.muted }}">{{ [x.source, x.price] | select | join(' · ') }}</div>{% endfor %}
           </td>
           {% endfor %}
         </tr>

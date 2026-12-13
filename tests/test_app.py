@@ -1328,3 +1328,29 @@ def test_picks_are_put_in_that_order_before_by_liking_and_tags_count():
     plain = {"name": "A", "tags": "[]", "url": "", "liked": 3}
     tagged = {"name": "B", "tags": json.dumps(["Pok\u00e9mon"]), "url": "", "liked": 2}
     assert sweep.in_order([plain, tagged], prof) == [tagged, plain]
+
+
+def test_the_same_picture_among_the_other_listings_is_one_card_and_no_question(pairs):
+    s, db, state = pairs
+    state["art"] = {"f.png": "k.png"}
+    state["model"] = {KAIO: (False, 1, "not his character"), FNC: (False, 1, "not his")}
+    sweep.run(db, s)
+    assert subjects(state) == ["Okimono: 0 for you, 1 other new"]
+    assert state["questions"] == [] and mailed(db).count("Singularity") == 1
+    assert "\u00a3420.00" in mailed(db) and "\u00a3389.00" in mailed(db)  # both shops shown
+    assert db.one("SELECT COUNT(*) n FROM listings WHERE mailed IS NOT NULL")["n"] == 2
+
+
+def test_twins_links_other_listings_already_stored_by_photo_alone(pairs):
+    s, db, state = pairs
+    state["model"] = {KAIO: (False, 1, "not his character"), FNC: (False, 1, "not his")}
+    sweep.run(db, s)
+    assert subjects(state) == ["Okimono: 0 for you, 2 other new"]
+    k, f = (db.one("SELECT id FROM listings WHERE key = ?", x)["id"] for x in "kf")
+    db.run(
+        "UPDATE listings SET photo_hash = (SELECT photo_hash FROM listings WHERE id = ?)"
+        " WHERE id = ?",
+        k,
+        f,
+    )
+    assert sweep.pair_up(db, s, 10) == "twins: 1 linked" and state["questions"] == []
