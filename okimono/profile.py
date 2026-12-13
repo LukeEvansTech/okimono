@@ -40,6 +40,7 @@ EMPTY: dict = {
     "aliases": {},  # franchise -> words a shop uses for it
     "characters": {},  # franchise -> liked characters
     "never": [],
+    "first": [],  # franchises a mail lists first, in this order
     "exclude": EXCLUDE,
     "notes": [],
 }
@@ -137,6 +138,17 @@ def has(word: str, text: str) -> bool:
     return (
         len(w) >= 3 and re.search(rf"(?<![a-z0-9]){re.escape(w)}s?(?![a-z0-9])", text) is not None
     )
+
+
+def rank(text: str, prof: dict) -> int:
+    """Where a listing comes in a mail: the place in ``first`` of the first franchise there
+    that its text names, by an alias or a liked character; after them all when it names none."""
+    t = text.lower()
+    for at, fr in enumerate(prof["first"]):
+        words = prof["aliases"].get(fr, [fr]) + prof["characters"].get(fr, [])
+        if any(has(w, t) for w in words):
+            return at
+    return len(prof["first"])
 
 
 def score(name: str, tags: list[str], url: str, prof: dict) -> tuple[int, list[str]]:

@@ -1307,3 +1307,24 @@ def test_the_model_is_given_room_to_answer(monkeypatch):
     judge.listing(None, None, PROFILE, "Item", "Shop", [], None)
     judge.gallery(None, LLM("https://llm.example.test", "k", "m"), "Item", [b"x"])
     assert room == [1500, 1500]
+
+
+def test_a_mail_lists_the_franchises_named_first_in_their_order():
+    prof = profile.clean(
+        {
+            "first": ["Robots", "Wizards"],
+            "aliases": {"Robots": ["robot", "mecha"]},
+            "characters": {"Wizards": ["Merlin"]},
+        }
+    )
+    assert profile.rank("Big Mecha Statue", prof) == 0
+    assert profile.rank("Merlin 1/4", prof) == 1
+    assert profile.rank("A dragon", prof) == 2
+    assert profile.rank("anything", profile.clean({})) == 0  # no order set: by liking alone
+
+
+def test_picks_are_put_in_that_order_before_by_liking_and_tags_count():
+    prof = profile.clean({"first": ["Pok\u00e9mon"]})
+    plain = {"name": "A", "tags": "[]", "url": "", "liked": 3}
+    tagged = {"name": "B", "tags": json.dumps(["Pok\u00e9mon"]), "url": "", "liked": 2}
+    assert sweep.in_order([plain, tagged], prof) == [tagged, plain]
