@@ -141,7 +141,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
 
     @app.get("/today", response_class=HTMLResponse)
     def today(request: Request):
-        mail = views.last_mail_cards(db)
+        mail = views.last_mail_cards(db, hide_bad=False)
         return page(
             request, "new.html", "new", picks=mail["picks"], rest=mail["other"], mailed=mail["at"]
         )
@@ -151,9 +151,10 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         if not votes.shown(db, listing_id):
             raise pages.not_found("Listing not found", "Open New", "/new")
         try:
-            votes.click(db, listing_id, rating)
+            votes.click(db, held := views.rated_id(db, listing_id), rating)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
+        views.settle(db, held)
         # Back to the card that was rated on the list, or to the listing's own page.
         target = f"/today#l{listing_id}" if back == "/today" else f"/listing/{listing_id}"
         return RedirectResponse(target, status_code=303)
