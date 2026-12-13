@@ -226,6 +226,9 @@ def mount(  # pylint: disable=too-many-locals
 
     @app.delete("/api/v1/listings/{listing_id}/vote")
     def clear_vote(listing_id: int) -> dict[str, Any]:
+        if not votes.shown(db, listing_id):  # its own old rating only, never a shown twin's
+            votes.clear(db, listing_id)
+            return {"vote": None}
         held = views.rated_id(db, listing_id)
         votes.clear(db, held)
         views.settle(db, held)
