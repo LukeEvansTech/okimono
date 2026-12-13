@@ -53,7 +53,9 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
 - **A rating is Luke's, and only of what is shown.** `votes` holds one per listing: good, or
   bad, with reasons from `votes.REASONS` or none (the phone's swipe gives none). The page's
   buttons toggle (`votes.click`),
-  the phone sets the end state (`votes.put`), and both refuse a listing with no page. The
+  the phone sets the end state (`votes.put`), and both refuse a listing with no page.
+  A statue rated bad is left out of New and the phone's Today (`views._cards`): rating it bad
+  puts it away, clearing the rating brings it back, and the web Today page keeps it. The
   judge is shown the latest `PROMPT_CAP` as examples: they move `like` by one at most and
   never change `drop`. `/today` is the last mail's listings with the buttons; the mail links
   to it.

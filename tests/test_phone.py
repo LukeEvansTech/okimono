@@ -346,7 +346,11 @@ def test_a_listing_is_rated_from_the_phone(made):
     seed(db)
     bad = client.put("/api/v1/listings/7/vote", json={"rating": "bad", "reasons": ["style"]})
     assert bad.json() == fixture("vote.json")
-    assert client.get("/api/v1/today").json()["groups"][0]["items"][1]["vote"] == bad.json()["vote"]
+    # rated bad it leaves the phone's Today and New; its own page still opens, with the rating
+    assert [c["id"] for c in client.get("/api/v1/today").json()["groups"][0]["items"]] == [1]
+    assert 7 not in [c["id"] for c in client.get("/api/v1/new/picks").json()["items"]]
+    assert client.get("/api/v1/listings/7").json()["vote"] == bad.json()["vote"]
+    assert 'id="l7"' in client.get("/today").text  # the page keeps it, for a second reason
     # good replaces it and carries no reason; clearing leaves none
     good = client.put("/api/v1/listings/7/vote", json={"rating": "good", "reasons": ["style"]})
     assert good.json()["vote"] == {"rating": "good", "reasons": [], "word": "Good"}
@@ -362,6 +366,8 @@ def test_a_listing_is_rated_from_the_phone(made):
     assert client.get("/listing/7").status_code == 200 and client.get("/today").status_code == 200
     assert client.delete("/api/v1/listings/7/vote").json() == {"vote": None}
     assert votes.of(db, [7]) == {}
+    # cleared, it is back
+    assert [c["id"] for c in client.get("/api/v1/today").json()["groups"][0]["items"]] == [1, 7]
 
 
 @pytest.mark.parametrize(
@@ -435,7 +441,7 @@ def test_the_last_mail_is_whole_however_old_its_listings(made, monkeypatch):
     monkeypatch.setattr(views, "NEW_LIMIT", 0)  # New holds none of them
     assert client.get("/api/v1/new/picks").json()["items"] == []
     groups = client.get("/api/v1/today").json()["groups"]
-    assert [[c["id"] for c in g["items"]] for g in groups] == [[1, 7], [4]]
+    assert [[c["id"] for c in g["items"]] for g in groups] == [[1, 7], []]  # 4 is rated bad
 
 
 def test_today_lists_its_picks_in_the_order_the_mail_did(made):
@@ -444,4 +450,4 @@ def test_today_lists_its_picks_in_the_order_the_mail_did(made):
     # the mail listed the duo first, and the statue two shops list by its second listing
     db.put(sweep.LAST_MAIL, {"ids": [7, 2, 4], "at": "2026-01-02 07:03:00", "sent": True})
     groups = client.get("/api/v1/today").json()["groups"]
-    assert [[c["id"] for c in g["items"]] for g in groups] == [[7, 1], [4]]
+    assert [[c["id"] for c in g["items"]] for g in groups] == [[7, 1], []]  # 4 is rated bad

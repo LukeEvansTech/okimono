@@ -85,30 +85,7 @@
     {
       "key": "other",
       "word": "Other new listings",
-      "items": [
-        {
-          "id": 4,
-          "name": "Robot pilot",
-          "source": "Example Collectibles",
-          "price": "£299.00",
-          "reason": "",
-          "first_seen": "2026-01-02T07:04:00Z",
-          "photo": "/img/p4.jpg",
-          "shops": [
-            {
-              "source": "Example Collectibles",
-              "url": "",
-              "price": "£299.00"
-            }
-          ],
-          "shops_word": "",
-          "vote": {
-            "rating": "bad",
-            "reasons": ["character", "price"],
-            "word": "Bad: Not a character I collect, Too expensive"
-          }
-        }
-      ]
+      "items": []
     }
   ]
 }
