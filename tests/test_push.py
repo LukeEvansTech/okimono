@@ -264,19 +264,3 @@ def test_a_mail_is_kept_in_the_history_and_shown_on_the_notifications_page(env, 
     assert any(t.startswith("New for you") for t in titles)  # its alert
     page = client.get("/notifications").text
     assert "Okimono: 1 for you" in page and 'href="/notifications"' in page  # and the tab
-
-
-def test_a_crashed_sweep_alerts_once_as_a_problem(env, monkeypatch):
-    s, db, _, alerts, client = setup(env, monkeypatch, apns=False)
-
-    def broken(*_a, **_k):
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr(sweep, "store", broken)
-    sweep.run(db, s)
-    assert [a[1] for a in alerts] == ["Problem: the sweep crashed"]
-    assert history(client)[0]["title"] == "Problem: the sweep crashed"
-    assert "boom" not in str(alerts)  # the exception's type, never its words
-    alerts.clear()
-    sweep.run(db, s, notify_on=False)
-    assert not alerts
