@@ -5,6 +5,6 @@
 <form class="row" method="post" action="/import" enctype="multipart/form-data">
   {{ fkp.file("file", "File", "application/json,.json", true) }}
   {{ fkp.select("kind", "It is", [("collection", "collection.json"), ("profile", "profile.json"), ("photos", "photos.json (record id to photo link)")]) }}
-  <button class="btn" type="submit">Load</button>
+  {{ fkp.button("Load") }}
 </form>
 {% endblock %}
