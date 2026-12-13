@@ -319,6 +319,9 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
                 " WHERE x.source = l.source AND x.key = l.key)"
             )["n"],
         },
+        db=db,
+        schedule=s.schedule,
+        tz=s.common.timezone,
     )
 
     phone.mount(app, db, s, start, delivered)
