@@ -246,9 +246,7 @@ def judge_new(db: DB, s: Settings, model: LLM, prof: dict, new: list[collect.Ite
             continue
         r.update(dropped=0, liked=liked, reason=reason, photo=name)
         out["picks" if liked >= 2 else "rest"].append(r)
-    out["picks"].sort(
-        key=lambda r: (profile.rank(f"{r['name']} {r['tags']} {r['url']}", prof), -r["liked"])
-    )
+    out["picks"] = in_order(out["picks"], prof)
     return out
 
 
@@ -487,6 +485,18 @@ WAITING = (
     "SELECT * FROM listings l WHERE judged IS NULL AND judged_as = '' AND dropped = 0"
     " AND EXISTS (SELECT 1 FROM seen x WHERE x.source = l.source AND x.key = l.key) ORDER BY id"
 )
+
+
+def in_order(picks: list[dict], prof: dict) -> list[dict]:
+    """Picks as a mail lists them: the franchises the likes put first, then the best liked."""
+
+    def place(r: dict) -> tuple[int, int]:
+        text = " ".join([r["name"], *json.loads(r["tags"]), r["url"]])
+        return profile.rank(text, prof), -r["liked"]
+
+    return sorted(picks, key=place)
+
+
 OWED = (
     "SELECT * FROM listings l WHERE liked >= 2 AND dropped = 0 AND judged IS NOT NULL"
     " AND mailed IS NULL AND EXISTS (SELECT 1 FROM seen x WHERE x.source = l.source"
@@ -555,7 +565,7 @@ def _backlog(db: DB, s: Settings, cap: int, notify_on: bool) -> str:
     note = "These were in the shops before the watch began."
     mails = []
     while True:
-        owed = [dict(r) for r in db.all(OWED, MAX_PICKS)]
+        owed = in_order([dict(r) for r in db.all(OWED, -1)], prof)[:MAX_PICKS]
         if not owed:
             break
         picks = twins.settle(db, owed)
