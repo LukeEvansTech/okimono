@@ -72,10 +72,10 @@ def parcel_line(p: dict) -> str:
 
 def _holder(shops: list[dict], rated: dict[int, dict], alone: int) -> int:
     """Which listing of a statue holds its rating: the first of its listings that is rated
-    (the card's own comes first), whichever one is asked about. A listing not in a group is
-    its own. One statue reads as one rating, though two of its listings may each have been
+    (the card's own comes first), whichever one is asked about. With none rated it is the
+    one asked about, so a new rating stays with its listing if the group is later split. One statue reads as one rating, though two of its listings may each have been
     rated before they were linked."""
-    return next((m["id"] for m in shops if m["id"] in rated), shops[0]["id"] if shops else alone)
+    return next((m["id"] for m in shops if m["id"] in rated), alone)
 
 
 def _shops(db: DB, listing_id: int) -> list[dict]:
