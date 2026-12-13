@@ -216,16 +216,19 @@ def mount(  # pylint: disable=too-many-locals
     def save_vote(listing_id: int, form: VoteForm) -> dict[str, Any]:
         if not votes.shown(db, listing_id):
             raise api.Problem(404, "No listing by that id, or it is no longer shown.")
+        held = views.rated_id(db, listing_id)
         try:
-            held = views.rated_id(db, listing_id, settle=True)
             votes.put(db, held, form.rating, form.reasons)
         except ValueError as e:
             raise api.Problem(422, str(e)) from e
+        views.settle(db, held)
         return rated(listing_id)
 
     @app.delete("/api/v1/listings/{listing_id}/vote")
     def clear_vote(listing_id: int) -> dict[str, Any]:
-        votes.clear(db, views.rated_id(db, listing_id, settle=True))
+        held = views.rated_id(db, listing_id)
+        votes.clear(db, held)
+        views.settle(db, held)
         return rated(listing_id)
 
     @app.get("/api/v1/shelf")

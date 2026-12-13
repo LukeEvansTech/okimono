@@ -385,6 +385,9 @@ def test_a_listing_is_rated_from_the_phone(made):
     # other is gone
     votes.put(db, 1, "good")
     votes.put(db, 2, "good")
+    # a rating that is refused clears nothing
+    assert client.put("/api/v1/listings/2/vote", json={"rating": "great"}).status_code == 422
+    assert sorted(votes.of(db, [1, 2])) == [1, 2]
     bad = client.put("/api/v1/listings/2/vote", json={"rating": "bad", "reasons": []})
     assert bad.json()["vote"]["rating"] == "bad" and list(votes.of(db, [1, 2])) == [1]
     assert [c["id"] for c in client.get("/api/v1/today").json()["groups"][0]["items"]] == [7]

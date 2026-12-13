@@ -78,19 +78,24 @@ def _holder(shops: list[dict], rated: dict[int, dict], alone: int) -> int:
     return next((m["id"] for m in shops if m["id"] in rated), shops[0]["id"] if shops else alone)
 
 
-def rated_id(db: DB, listing_id: int, settle: bool = False) -> int:
-    """The listing a rating of this one is read from and written to (see ``_holder``). A
-    write passes ``settle``, which clears any other rating in the statue, so what is set or
-    cleared is all there is."""
+def _shops(db: DB, listing_id: int) -> list[dict]:
     row = db.one("SELECT * FROM listings WHERE id = ?", listing_id)
     cards = twins.cards(db, [dict(row)]) if row else []
-    shops = cards[0]["shops"] if cards else []
-    held = _holder(shops, votes.of(db, [m["id"] for m in shops]), listing_id)
-    if settle:
-        for m in shops:
-            if m["id"] != held:
-                votes.clear(db, m["id"])
-    return held
+    return cards[0]["shops"] if cards else []
+
+
+def rated_id(db: DB, listing_id: int) -> int:
+    """The listing a rating of this one is read from and written to (see ``_holder``)."""
+    shops = _shops(db, listing_id)
+    return _holder(shops, votes.of(db, [m["id"] for m in shops]), listing_id)
+
+
+def settle(db: DB, held: int) -> None:
+    """After a write to ``held`` that was taken: clear any other rating in its statue, so
+    what was set or cleared is all there is."""
+    for m in _shops(db, held):
+        if m["id"] != held:
+            votes.clear(db, m["id"])
 
 
 def _cards(db: DB, rows: list, hide_bad: bool = True) -> dict[str, list[dict]]:
