@@ -28,8 +28,10 @@ holds what the code does not say.
 - **The first sweep is a baseline.** So is the first read of a source added later. Baseline
   listings are never announced by a sweep; `python -m okimono backlog` judges them on request and
   mails only the picks.
-- **Do not add evasion of bot checks** (stealth patches, captcha solving). A blocked source is
-  recorded as failed and shown in coverage.
+- **A refused source may be worked around** (owner's decision, 2026-12-13):
+  a browser's handshake or User-Agent, a rendered browser, proxy rotation and captcha solving
+  are all allowed for a source that refuses a plain fetch. Use the lightest one that works. A
+  source that stays blocked is recorded as failed and shown in coverage.
 - **Every scheduled pipeline alerts on the age of its last success**, not on errors or liveness.
 - **Nothing unjudged is shown.** A listing has a page, a place on New and a place in the mail
   only once the model has answered and did not drop it. A listing the model did not answer for
