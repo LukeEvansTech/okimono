@@ -21,8 +21,5 @@
 {% else %}
 <div class="panel">{{ fkp.empty("Nothing matches these filters", "", "Clear them", "/") }}</div>
 {% endif %}
-<script>
-  for (const s of document.querySelectorAll('.filters select')) s.addEventListener('change', () => s.form.submit());
-</script>
 {% endif %}
 {% endblock %}
