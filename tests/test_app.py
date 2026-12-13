@@ -729,6 +729,13 @@ def test_the_noise_in_a_name_is_not_what_it_is_called():
 
 def test_the_candidate_rule_matches_the_same_statue_and_not_a_lookalike():
     assert twins.alike(KAIO, FNC) == 2  # the real pair: one shop adds the franchise
+    # the real pair: one shop writes the accent
+    assert twins.alike(
+        "Odin Studio \u2013 Bulbasaur Pok\u00e9mon", "Pokemon Odin Studio Bulbasaur Statue"
+    )
+    assert twins.tokens("\u30ac\u30f3\u30c0\u30e0") == {
+        "\u30ac\u30f3\u30c0\u30e0"
+    }  # kana marks stay
     # the same studio's other character; the same character by another studio
     assert not twins.alike(FNC, "Singularity Studio Zelda Statue")
     assert not twins.alike(FNC, "Prime One Studio Link Statue")

@@ -71,7 +71,9 @@ def apart(one: str, other: str) -> int:
 def tokens(name: str) -> set[str]:
     """The informative words of a listing's name: lower case, brackets of any style and
     punctuation gone, scale and size gone, noise words gone."""
-    text = SCALE.sub(" ", unicodedata.normalize("NFKC", name).casefold())
+    # Shops disagree on accents ("Pokémon", "Pokemon"): drop the Latin ones.
+    plain = re.sub("[\u0300-\u036f]", "", unicodedata.normalize("NFKD", name))
+    text = SCALE.sub(" ", unicodedata.normalize("NFKC", plain).casefold())
     return {w for w in re.findall(r"\w+", text) if w not in NOISE}
 
 
