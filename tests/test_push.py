@@ -82,6 +82,11 @@ def history(client):
     return client.get("/api/v1/notifications").json()["items"]
 
 
+def alert_rows(client):
+    """The history without the mails kept in it."""
+    return [n for n in history(client) if not n["title"].startswith("Okimono:")]
+
+
 def a_pick(s, db, state):
     """A baseline, then one new listing the model likes: one mail and one alert."""
     sweep.run(db, s)
@@ -140,13 +145,13 @@ def test_the_alert_goes_to_the_phones_with_the_same_words(env, monkeypatch):
     body = json.loads(request.content)
     assert (body["aps"]["alert"]["title"], body["aps"]["alert"]["body"]) == sent[1:3]
     assert body["open"] == f"listings/{sent[3].rsplit('/', 1)[1]}"
-    assert request.headers.get("apns-collapse-id") is None
+    assert request.headers.get("apns-collapse-id") == body["open"].replace("listings/", "listing-")
     assert request.url.path == f"/3/device/{TOKEN}"
     # The open path is the phone API's listing route.
     assert client.get(f"/api/v1/{body['open']}").status_code == 200
     assert db.one("SELECT status, alerts FROM runs WHERE id = ?", run)["alerts"] == "sent"
     # One alert, one line in the history, with where it opens.
-    assert [(n["title"], n["open"], n["state_label"]) for n in history(client)] == [
+    assert [(n["title"], n["open"], n["state_label"]) for n in alert_rows(client)] == [
         (sent[1], body["open"], "Sent")
     ]
 
@@ -157,7 +162,7 @@ def test_a_sweep_outside_the_web_process_keeps_its_alert_once(env, monkeypatch):
     client.put(f"/api/v1/devices/{TOKEN}", json={"environment": "production"})
     notify.history_in(None)  # as in `python -m okimono sweep`: no phone routes in the process
     a_pick(s, db, state)
-    assert len(alerts) == 1 and len(apple.requests) == 1 and len(history(client)) == 1
+    assert len(alerts) == 1 and len(apple.requests) == 1 and len(alert_rows(client)) == 1
 
 
 def test_the_answer_is_the_channels_alone(env, monkeypatch, caplog):
@@ -169,7 +174,7 @@ def test_the_answer_is_the_channels_alone(env, monkeypatch, caplog):
     assert len(alerts) == 1 and len(apple.requests) == 1
     assert "alert: failed: refused" in caplog.text
     # The phone took it, so the history says it went; it is still one line.
-    assert [n["state_label"] for n in history(client)] == ["Sent"]
+    assert [n["state_label"] for n in alert_rows(client)] == ["Sent"]
 
 
 def test_with_apns_unset_nothing_reaches_apple_and_pushover_is_unchanged(env, monkeypatch):
@@ -189,7 +194,7 @@ def test_with_apns_unset_nothing_reaches_apple_and_pushover_is_unchanged(env, mo
             notify.NORMAL,
         )
     ]
-    assert not history(client)  # no channel and no phone: never a notification
+    assert not alert_rows(client)  # no channel and no phone: never a notification
 
 
 @pytest.mark.parametrize("how", ["raises", "refused", "unreachable"])
@@ -217,7 +222,7 @@ def test_a_failed_push_never_fails_the_sweep_or_the_mail(env, monkeypatch, caplo
     assert len(alerts) == 1 and len(state["sent"]) == 1
     row = db.one("SELECT status, alerts FROM runs WHERE id = ?", run)
     assert row["status"] == "success" and row["alerts"] == "sent"
-    assert "alert: sent" in caplog.text and len(history(client)) == 1
+    assert "alert: sent" in caplog.text and len(alert_rows(client)) == 1
     assert db.one("SELECT mailed FROM listings WHERE key = '3'")["mailed"]
 
 
@@ -249,3 +254,13 @@ def test_the_listing_alert_fixture_is_what_the_alert_sends(env, monkeypatch):
     lid = db.one("SELECT id FROM listings WHERE key = '3'")["id"]
     assert want["open"] == "listings/3" and lid == 3  # the fixture's id is this test's
     assert got == want
+
+
+def test_a_mail_is_kept_in_the_history_and_shown_on_the_notifications_page(env, monkeypatch):
+    s, db, state, _, client = setup(env, monkeypatch, apns=False)
+    a_pick(s, db, state)
+    titles = [n["title"] for n in history(client)]
+    assert any(t.startswith("Okimono: 1 for you") for t in titles)  # the mail
+    assert any(t.startswith("New for you") for t in titles)  # its alert
+    page = client.get("/notifications").text
+    assert "Okimono: 1 for you" in page and 'href="/notifications"' in page  # and the tab

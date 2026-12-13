@@ -435,6 +435,7 @@ def deliver(db: DB, s: Settings, run_id: int, sorted_: dict, send: bool) -> str:
         photos,
         "Okimono",
     )
+    notify.keep(db, subject, "", result, link=c.link("/"))
     if result == "sent":
         db.put(LAST_MAIL, saved | {"at": runs.now(), "sent": True})
         stamp = runs.now()
@@ -463,6 +464,7 @@ def deliver(db: DB, s: Settings, run_id: int, sorted_: dict, send: bool) -> str:
                 db=db,
                 common=c,
                 open=f"listings/{first['id']}",
+                collapse=f"listing-{first['id']}",
             )
             log.info("alert: %s", pushed)
     return result
@@ -491,6 +493,7 @@ def heartbeat(db: DB, s: Settings, run_id: int, notes: list[str]) -> str:
         photos,
         "Okimono",
     )
+    notify.keep(db, subject, "", result, link=c.link("/runs"))
     if result == "sent":
         db.put(HEARTBEAT, week)
         return "nothing new"

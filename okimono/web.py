@@ -29,6 +29,7 @@ TABS = [
     ("new", "New", "/new"),
     ("profile", "Likes", "/profile"),
     ("runs", "Runs", "/runs"),
+    ("notifications", "Notifications", "/notifications"),
 ]
 
 
@@ -225,6 +226,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         template="runs.html",
         context=runs_context,
     )
+
+    pages.notifications_page(app, tpl, db=db)
 
     @app.get("/log")
     def old_log(request: Request):
