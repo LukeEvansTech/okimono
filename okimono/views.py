@@ -131,10 +131,13 @@ def listing(db: DB, s: Settings, listing_id: int, wait: bool = True) -> dict | N
         detail = json.loads(r["detail"]) if r["detail"] else {}
     if detail.get("dropped"):  # a photo on its own page was not clear
         return None
+    cards = twins.cards(db, [dict(r)])
+    if not cards:  # dropped by a read of its page that ended since the row was read
+        return None
     return {
         "r": r,
         "vote": votes.of(db, [listing_id]).get(listing_id),
-        "shops": twins.cards(db, [dict(r)])[0]["shops"],
+        "shops": cards[0]["shops"],
         "photos": detail.get("photos") or ([r["photo"]] if r["photo"] else []),
         "facts": [(FACT_LABELS[k], v) for k, v in (detail.get("facts") or {}).items()],
         "text": detail.get("text", ""),
