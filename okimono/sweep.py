@@ -255,7 +255,7 @@ def one_per_statue(db: DB, s: Settings, model: LLM, out: dict, pair: bool) -> No
     keep one pick per statue and cut the mail to its limit. A statue held over keeps every
     one of its listings unseen, so it is not lost if its representative is dropped later."""
     if pair:  # also with no pick: a new photo can make an old link a placeholder's
-        twins.group(db, s, model, out["picks"], s.twin_cap)
+        twins.group(db, s, model, out["picks"], s.twin_cap, out["rest"])
         out["picks"] = twins.settle(db, out["picks"])
     # One mail carries only so many. The rest stay new, so the next sweep's mail has them.
     for kind, most in (("picks", MAX_PICKS), ("rest", MAX_REST)):
@@ -394,7 +394,13 @@ def deliver(db: DB, s: Settings, run_id: int, sorted_: dict, send: bool) -> str:
     gone = {r["id"] for r in db.all("SELECT id FROM listings WHERE dropped = 1")}
     # A dropped listing is not left to stand for its statue: cards picks another member.
     picks = twins.cards(db, sorted_["picks"])
-    rest = [r for r in sorted_["rest"] if r["id"] not in gone]
+    # One card per statue among the others too, and none for a statue a pick already shows.
+    picked = {m["id"] for r in picks for m in r["shops"]}
+    rest = [
+        r
+        for r in twins.cards(db, [r for r in sorted_["rest"] if r["id"] not in gone])
+        if not picked & {m["id"] for m in r["shops"]}
+    ]
     if not picks and not rest:
         return "nothing new"
     day = today(c.timezone)
@@ -408,7 +414,12 @@ def deliver(db: DB, s: Settings, run_id: int, sorted_: dict, send: bool) -> str:
         subject,
         f"{len(picks)} for you, {len(rest)} other new",
     )
-    owned = [m["id"] for r in picks for m in r["shops"]] + [r["id"] for r in rest]
+    owned = list(
+        dict.fromkeys(
+            [m["id"] for r in picks + rest for m in r["shops"]]
+            + [r["id"] for r in sorted_["rest"] if r["id"] not in gone]
+        )
+    )
     saved = {"subject": subject, "html": web, "ids": owned}
     db.put(LAST_MAIL, saved | {"at": runs.now(), "sent": False})
     if not send or not c.mail_on:
@@ -594,7 +605,9 @@ def pair_up(db: DB, s: Settings, cap: int) -> str:
         c = s.common
         model = LLM(c.llm_url, c.llm_key, c.llm_model)
         twins.backfill(db, s, 1_000_000)
-        linked = twins.group(db, s, model, twins.recent(db), cap)
+        picks = twins.recent(db)
+        others = [r for r in twins.recent(db, 0) if r["liked"] < 2]
+        linked = twins.group(db, s, model, picks, cap, others)
         out = f"twins: {linked} linked" + ("" if model.on else " (the model is off: photos only)")
         log.info("%s, model calls %s", out, model.usage.calls)
         return out

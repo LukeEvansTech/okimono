@@ -137,8 +137,9 @@ def link(db: DB, one: dict, other: dict, how: str, photo_hash: str = "") -> None
     regroup(db)
 
 
-def recent(db: DB) -> list[dict]:
-    """Judged, shown picks first seen within ``RECENT_DAYS``. Whether the latest read of the
+def recent(db: DB, least: int = 2) -> list[dict]:
+    """Judged, shown listings liked at least ``least`` (the picks, unless told otherwise) and
+    first seen within ``RECENT_DAYS``. Whether the latest read of the
     shop still showed one is not asked: a shop may well still have what its first page no
     longer lists, and a card keeps such a member, with its link."""
     since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=RECENT_DAYS)).strftime(
@@ -147,8 +148,9 @@ def recent(db: DB) -> list[dict]:
     return [
         dict(r)
         for r in db.all(
-            "SELECT * FROM listings WHERE liked >= 2 AND dropped = 0 AND judged IS NOT NULL"
+            "SELECT * FROM listings WHERE liked >= ? AND dropped = 0 AND judged IS NOT NULL"
             " AND first_seen >= ? ORDER BY id",
+            least,
             since,
         )
     ]
@@ -224,26 +226,41 @@ def unlink_placeholders(db: DB) -> int:
     return len(gone)
 
 
-def group(db: DB, s: Settings, model: LLM, picks: list[dict], cap: int) -> int:
+def by_photo(db: DB, r: dict, pool: list[dict]) -> int:
+    """Link ``r`` to the other shops' listings in ``pool`` that show the same photo. Returns
+    the number of links made."""
+    linked = 0
+    for p in same_photo(db, r, pool):
+        mine, theirs = (
+            db.one("SELECT id, twin_of FROM listings WHERE id = ?", x["id"]) for x in (r, p)
+        )
+        if head(mine) != head(theirs):
+            link(db, mine, theirs, "photo", r["photo_hash"])
+            linked += 1
+    return linked
+
+
+def group(
+    db: DB, s: Settings, model: LLM, picks: list[dict], cap: int, others: list[dict] | None = None
+) -> int:
     """Link each of ``picks`` to the other shops' listings it is the same statue as: first
     the same photo (no question), then a similar name the model confirms from both photos.
     At most ``cap`` questions reach the model (an answer already stored costs none); once it
-    is reached only photo matches and stored answers are applied. Returns the number of
-    links made."""
+    is reached only photo matches and stored answers are applied. ``others``, the listings
+    that are not picks, are linked by photo alone: the model is not asked about what he would
+    not buy. Returns the number of links made."""
     backfill(db, s, 1_000_000)  # every listing with a photo counts towards a placeholder
     unlink_placeholders(db)
     pool, asked, linked, capped, failures = recent(db), set(), 0, False, 0
+    shown = {r["id"]: r for r in recent(db, 0)} if others else {}
+    for other in others or []:
+        if other["id"] in shown:
+            linked += by_photo(db, shown[other["id"]], list(shown.values()))
     for pick in picks:
         r = next((p for p in pool if p["id"] == pick["id"]), None)
         if r is None:
             continue
-        for p in same_photo(db, r, pool):
-            mine, theirs = (
-                db.one("SELECT id, twin_of FROM listings WHERE id = ?", x["id"]) for x in (r, p)
-            )
-            if head(mine) != head(theirs):
-                link(db, mine, theirs, "photo", r["photo_hash"])
-                linked += 1
+        linked += by_photo(db, r, pool)
         close = candidates(
             r["name"], [(p["id"], p["name"]) for p in pool if p["source"] != r["source"]]
         )
