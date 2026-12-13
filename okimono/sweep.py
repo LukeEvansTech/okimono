@@ -435,6 +435,7 @@ def deliver(db: DB, s: Settings, run_id: int, sorted_: dict, send: bool) -> str:
         photos,
         "Okimono",
     )
+    notify.keep(db, subject, "", result, link=c.link("/mail"))
     if result == "sent":
         db.put(LAST_MAIL, saved | {"at": runs.now(), "sent": True})
         stamp = runs.now()
@@ -463,6 +464,7 @@ def deliver(db: DB, s: Settings, run_id: int, sorted_: dict, send: bool) -> str:
                 db=db,
                 common=c,
                 open=f"listings/{first['id']}",
+                collapse=f"listing-{first['id']}",
             )
             log.info("alert: %s", pushed)
     return result
@@ -491,6 +493,7 @@ def heartbeat(db: DB, s: Settings, run_id: int, notes: list[str]) -> str:
         photos,
         "Okimono",
     )
+    notify.keep(db, subject, "", result, link=c.link("/runs"))
     if result == "sent":
         db.put(HEARTBEAT, week)
         return "nothing new"
@@ -702,4 +705,20 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
     except Exception as e:  # pylint: disable=broad-exception-caught
         log.exception("sweep crashed")
         runs.finish(db, run_id, status="failed", error=type(e).__name__)
+        if notify_on:
+            c = s.common
+            title, body, button = notify.compose(
+                "Problem", "the sweep crashed", [type(e).__name__], "runs"
+            )
+            # One name for every crash: a later one replaces it on the phone.
+            notify.send(
+                c.apprise_urls,
+                title,
+                body,
+                c.link("/runs"),
+                button,
+                db=db,
+                common=c,
+                collapse="problem-sweep",
+            )
     return run_id
