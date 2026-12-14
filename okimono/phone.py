@@ -10,7 +10,7 @@ from typing import Any, Callable
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from fieldkit import api, scheduler
+from fieldkit import api, scheduler, verdict
 from fieldkit.db import DB
 from fieldkit.llm import LLM
 from pydantic import BaseModel
@@ -38,6 +38,8 @@ class LikesForm(BaseModel):
 class VoteForm(BaseModel):
     rating: str
     reasons: list[str] = []
+    # the version the phone read, when it sends one: a rating changed since is then refused
+    version: int | None = None
 
 
 def reasons() -> list[dict[str, str]]:
@@ -218,9 +220,11 @@ def mount(  # pylint: disable=too-many-locals
             raise api.Problem(404, "No listing by that id, or it is no longer shown.")
         held = views.rated_id(db, listing_id)
         try:
-            votes.put(db, held, form.rating, form.reasons)
+            votes.put(db, held, form.rating, form.reasons, seen=form.version)
         except ValueError as e:
             raise api.Problem(422, str(e)) from e
+        except verdict.Stale as e:
+            api.check_seen(form.version, e.current)
         views.settle(db, held)
         return rated(listing_id)
 
