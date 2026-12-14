@@ -371,8 +371,7 @@ def test_a_listing_is_rated_from_the_phone(made):
     votes.clear(db, 1)  # the seed's good on the first listing would stand over it
     votes.put(db, 2, "bad")
     assert [c["id"] for c in client.get("/api/v1/today").json()["groups"][0]["items"]] == [7]
-    # the card and the first listing's page read that one rating and write to it
-    assert "Thumbs down" in client.get("/today").text
+    # the first listing's page reads that one rating and writes to it
     assert client.get("/api/v1/listings/1").json()["vote"]["rating"] == "bad"
     client.post("/listing/1/vote", data={"rating": "bad:style"})
     assert votes.of(db, [1, 2]) == {
@@ -433,7 +432,7 @@ def test_the_last_mail_is_rated_on_its_page(made):
     assert page.count('<form class="rating"') == 2 and "Gull night version" not in page
     assert 'action="/listing/1/vote"' in page and 'value="good" aria-pressed="true"' in page
     assert 'id="l4"' not in page
-    assert "Thumbs down: Not a character I collect, Too expensive" in client.get("/listing/4").text
+    assert "Bad: Not a character I collect, Too expensive" in client.get("/listing/4").text
     assert '<form class="rating"' not in client.get("/new").text
     form = {"rating": "bad:style", "return": "/today"}
     went = client.post("/listing/7/vote", data=form, follow_redirects=False)

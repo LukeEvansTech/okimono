@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 
-from fieldkit import runs
+from fieldkit import runs, verdict
 from fieldkit.db import DB
 
 # Why a listing is bad, in the order shown: the stored key and the words on its button.
@@ -51,7 +51,8 @@ def of(db: DB, ids: list[int]) -> dict[int, dict]:
 def word(rating: str, reasons: list[str]) -> str:
     """The rating as shown: "Good", or "Bad: Too expensive"."""
     why = ", ".join(REASONS[k] for k in reasons if k in REASONS)
-    return "Good" if rating == "good" else f"Bad: {why}" if why else "Bad"
+    said = verdict.WORDS[rating][0]
+    return f"{said}: {why}" if why else said
 
 
 def put(db: DB, listing_id: int, rating: str, reasons: list[str] | tuple[str, ...] = ()) -> None:
