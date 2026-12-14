@@ -530,7 +530,7 @@ def test_a_rating_pressed_in_the_mail_is_recorded_once_and_undone(made):
 def test_every_listing_a_mail_named_is_rated_on_one_page(made):
     client, db, _ = made
     seed(db)
-    link = sweep.rate_link(db, config.load(), [{"id": 7}], [{"id": 1}, {"id": 5}])
+    link = sweep.rate_link(db, config.load(), [{"id": 7}], [{"id": 1}, {"id": 5}])["rate"]
     path = link[link.index("/rate?") :]
     page = client.get(path).text
     # in the mail's order; 5 is dropped, so it is said to be gone, not drawn
@@ -538,6 +538,12 @@ def test_every_listing_a_mail_named_is_rated_on_one_page(made):
     assert "1 item from this mail is no longer here" in page
     assert 'value="good"' in page and 'value="maybe"' not in page  # Good and Bad only
     k, sig = dict(re.findall(r'name="(k|sig)" value="([^"]*)"', page)).values()
+    # the app link hands an iPhone on to the app, which reads the same list through the API
+    iphone = {"user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)"}
+    handed = client.get(path + "&app=1", headers=iphone, follow_redirects=False)
+    assert handed.headers["location"].startswith("okimono://rate?k=")
+    listed = client.get("/api/v1/rate", params={"k": k, "sig": sig}).json()
+    assert [i["item"] for i in listed["items"]] == [0, 1] and listed["listed"] == 3
     js = {"accept": "application/json"}
 
     def press(item, rating, seen, **headers):
@@ -631,7 +637,7 @@ def test_the_last_mail_is_resent_as_it_looks_now_writing_nothing(made, monkeypat
     # the statue two shops list has a line for each, and every card its Good and Bad
     assert "Open at Example Collectibles" in html and "Open at Sample Figures" in html
     assert html.count("/mail/rate?") == 4 and "Robot pilot" not in html  # 4 is rated bad
-    assert html.count("/rate?k=") == 1  # the one Rate these link
+    assert html.count("/rate?k=") == 2 and "Rate in the app" in html  # the page, and the app
     assert "1 of 2 picks from several shops" in capsys.readouterr().out
     # with nothing mailed yet there is nothing to resend
     db.run("DELETE FROM kv WHERE key = ?", sweep.LAST_MAIL)

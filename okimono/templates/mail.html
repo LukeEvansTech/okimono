@@ -1,5 +1,5 @@
 {% import "fieldkit_mail.html" as m %}
-{% call m.frame(d, title, heading, summary, date, icon, rate=rate) %}
+{% call m.frame(d, title, heading, summary, date, icon, rate=rate, rate_app=rate_app) %}
   {% for n in notes %}{{ m.note(d, n, "warn") }}{% endfor %}
   {% for r in picks %}
     {% set places = [] %}
