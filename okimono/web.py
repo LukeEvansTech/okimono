@@ -75,6 +75,48 @@ def mail_rate(db: DB):
     return (lambda fields: settle(fields, False)), (lambda fields: settle(fields, True))
 
 
+def rate_page(db: DB):
+    """``items`` and ``rate`` for ``verdict.rate_page``: every listing a mail named, rated as
+    its statue, the way a press in the mail is."""
+
+    def items(keys: list[str]) -> list[dict]:
+        ids = [int(k) for k in keys if k.isdecimal()]
+        rows = db.all(
+            "SELECT id, name, photo, source, price FROM listings"
+            f" WHERE judged IS NOT NULL AND dropped = 0 AND id IN ({','.join('?' * len(ids))})",
+            *ids,
+        )
+        found = []
+        for r in rows:
+            held = views.rated_id(db, r["id"])
+            had = votes.of(db, [held]).get(held)
+            found.append(
+                {
+                    "key": r["id"],
+                    "name": r["name"],
+                    "url": f"/listing/{r['id']}",
+                    "photo": f"/img/{r['photo']}" if r["photo"] else "",
+                    "facts": " · ".join(x for x in (r["source"], r["price"]) if x),
+                    "rating": had["rating"] if had else "",
+                    "version": votes.rev(db, held),
+                }
+            )
+        return found
+
+    def rate(key: str, rating: str, seen: int | None):
+        if not key.isdecimal() or not votes.shown(db, int(key)):
+            return None
+        held = views.rated_id(db, int(key))
+        if not rating:
+            return votes.clear(db, held, seen=seen)
+        done = votes.put(db, held, rating, seen=seen)
+        if done:
+            views.settle(db, held)
+        return done
+
+    return items, rate
+
+
 def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = False) -> FastAPI:
     db = opened or open_db(s.common.db_path)
     app = FastAPI(
@@ -319,6 +361,18 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
 
     act, undo = mail_rate(db)
     pages.mail_action(app, tpl, db=db, path=sweep.MAIL_RATE, act=act, undo=undo)
+    items, rate = rate_page(db)
+    verdict.rate_page(
+        app,
+        tpl,
+        db=db,
+        path=sweep.RATE_PAGE,
+        items=items,
+        rate=rate,
+        maybe=True,
+        title="Rate these listings",
+        context=lambda _r: base("new"),
+    )
 
     @app.post("/import")
     async def import_data(kind: str = Form(...), file: UploadFile | None = None):

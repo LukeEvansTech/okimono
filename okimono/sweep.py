@@ -342,11 +342,18 @@ def notes_for(sorted_: dict) -> list[str]:
 
 # Where a Good or Bad pressed in the mail is recorded.
 MAIL_RATE = "/mail/rate"
+# The page rating every listing one mail named.
+RATE_PAGE = "/rate"
 
 
 def rate_links(db: DB, s: Settings):
     """The Good and Bad links under a listing in the mail, each signed by the app."""
     return lambda listing_id: verdict.mail(db, s.common, MAIL_RATE, listing=listing_id)
+
+
+def rate_link(db: DB, s: Settings, picks: list, rest: list) -> str:
+    """The mail's "Rate these" link: its listings in the mail's order, picks first."""
+    return verdict.rate_link(db, s.common, RATE_PAGE, [r["id"] for r in picks + rest])
 
 
 def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -359,6 +366,7 @@ def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     heading: str,
     summary: str = "",
     choices=lambda _id: [],
+    rate: str = "",
 ):
     """(html, text, photos) for the mail and for its copy on the web. ``choices`` gives the
     links to press under a listing (``rate_links``)."""
@@ -385,8 +393,7 @@ def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
             else (c.link("/new"), "Open Okimono")
         ),
     }
-    # Where the mail's listings are rated; only a mail with listings has any.
-    ctx["rate"] = c.link("/today") if picks or rest else ""
+    ctx["rate"] = rate
     ctx["link"] = c.link
     ctx["choices"] = choices
     tpl = ENV.get_template("mail.html")
@@ -437,6 +444,7 @@ def deliver(db: DB, s: Settings, run_id: int, sorted_: dict, send: bool) -> str:
         subject,
         f"{len(picks)} for you, {len(rest)} other new",
         choices=rate_links(db, s),
+        rate=rate_link(db, s, picks, rest),
     )
     owned = list(dict.fromkeys(m["id"] for r in picks + rest for m in r["shops"]))
     saved = {"subject": subject, "html": web, "ids": owned}

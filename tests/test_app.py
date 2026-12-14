@@ -7,6 +7,7 @@ import datetime as dt
 import io
 import json
 import time
+from html import unescape
 
 import pytest
 from fastapi.testclient import TestClient
@@ -713,8 +714,10 @@ def test_pages_mail_and_alert_follow_the_shared_design(env, monkeypatch):
     assert "1 for you, 0 other new" in mail and "Open listing" in mail and "#b0147a" in mail
     assert "/mail" in mail and "Read this on the web" in mail
     # the mail opens with the way to rate it, and the page it links to holds its listing
-    assert mail.index('href="https://okimono.example.test/today"') < mail.index("Turtle statue")
-    assert "Rate these listings" in mail and "Turtle statue" in client.get("/today").text
+    rate = mail.index('href="https://okimono.example.test/rate?k=')
+    assert rate < mail.index("Turtle statue")
+    path = unescape(mail[rate:].split('"')[1]).removeprefix("https://okimono.example.test")
+    assert "Turtle statue" in client.get(path).text
     # and each listing carries its own Good and Bad, signed
     assert mail.count("/mail/rate?") == 2 and "rating=bad&amp;sig=" in mail
     heartbeat = sweep.render(s, [], [], [], [], "Okimono: nothing new", "Nothing new")[0]

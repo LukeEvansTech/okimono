@@ -13,7 +13,8 @@ My statue and garage-kit collection, and a daily watch for new listings I might 
   enough; otherwise a similar name and the model, looking at both photos, decide. If it
   cannot say, both are shown. `python -m okimono twins` links the picks already stored.
 - **Ratings**: every listing can be rated Good, or Bad with or without a reason. A listing rated Bad leaves New and Today. The email opens with a
-  link to its own listings at `/today`, each with the buttons; the model reads the latest
+  Rate these link to one page holding its listings, where each can be rated Good, Maybe or
+  Bad (a second press takes it off); the model reads the latest
   ratings as examples when it judges new listings.
 - **A page per listing**: the shop's photos (up to 12, at up to 1600 pixels), with the scale,
   size, deposit and release date its description states.
