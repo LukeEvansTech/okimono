@@ -7,27 +7,11 @@
   </tr>
   {% endif %}
   {% for r in picks %}
+    {% set places = [] %}
     {% if r.shops and r.shops | length > 1 %}
-    <tr>
-      <td class="fk-rule" style="padding:16px 20px;border-bottom:1px solid {{ d.light.rule }}">
-        {% if src(r.photo) %}<a href="{{ link('/listing/' ~ r.id) }}"><img src="{{ src(r.photo) }}" width="558" alt="" class="fk-well" style="display:block;width:100%;margin-bottom:12px;border-radius:6px;background:{{ d.light.well }}" /></a>{% endif %}
-        <a href="{{ link('/listing/' ~ r.id) }}" class="fk-ink" style="display:block;font-size:16px;line-height:1.25;font-weight:600;text-decoration:none;color:{{ d.light.ink }}">{{ r.name }}</a>
-        {% if r.reason %}<div class="fk-ok" style="font-size:14px;color:{{ d.light.ok }}">{{ r.reason }}</div>{% endif %}
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:8px">
-          {% for x in r.shops %}
-          <tr>
-            <td class="fk-ink" style="padding:4px 0;font-size:14px;color:{{ d.light.ink }}">{{ x.source }}</td>
-            <td class="fk-ink" style="padding:4px 8px;font-size:16px;font-weight:700;color:{{ d.light.ink }}">{{ x.price or "No price shown" }}</td>
-            <td align="right" style="padding:4px 0"><a href="{{ x.url }}" class="fk-btn" style="display:inline-block;padding:6px 14px;border-radius:6px;font-size:14px;font-weight:600;text-decoration:none;background:{{ d.light.accent }};color:{{ d.light.accent_ink }}">Open at {{ x.source }}</a></td>
-          </tr>
-          {% endfor %}
-        </table>
-        <div>{{ m.choice_links(d, choices(r.id)) }}</div>
-      </td>
-    </tr>
-    {% else %}
-    {{ m.item(d, r.name, link('/listing/' ~ r.id), src(r.photo), r.price, r.source, "Open listing", r.reason, "ok", true, choices=choices(r.id)) }}
+      {% for x in r.shops %}{% set _ = places.append((x.source, x.price or "No price shown", x.url)) %}{% endfor %}
     {% endif %}
+    {{ m.item(d, r.name, link('/listing/' ~ r.id), src(r.photo), r.price, "" if places else r.source, "Open listing", r.reason, "ok", true, choices=choices(r.id), places=places) }}
   {% endfor %}
   {% if rest %}
   {{ m.section(d, "Everything else new") }}
