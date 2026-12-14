@@ -16,7 +16,7 @@ import logging
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from fieldkit import collect, design, images, mail, notify, pages, runs, seen
+from fieldkit import collect, design, images, mail, notify, runs, seen, verdict
 from fieldkit.db import DB
 from fieldkit.llm import LLM
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -346,10 +346,7 @@ MAIL_RATE = "/mail/rate"
 
 def rate_links(db: DB, s: Settings):
     """The Good and Bad links under a listing in the mail, each signed by the app."""
-    return lambda listing_id: [
-        (word, pages.mail_link(db, s.common, MAIL_RATE, listing=listing_id, rating=rating), tone)
-        for word, rating, tone in (("Good", "good", "ok"), ("Bad", "bad", "bad"))
-    ]
+    return lambda listing_id: verdict.mail(db, s.common, MAIL_RATE, listing=listing_id)
 
 
 def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
