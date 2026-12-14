@@ -512,6 +512,12 @@ def test_a_rating_pressed_in_the_mail_is_recorded_once_and_undone(made):
     form = dict(re.findall(r'name="(\w+)" value="([^"]*)"', done)) | {"undo": "1"}
     assert "Rating put back" in client.post("/mail/rate", data=form).text
     assert votes.of(db, [4])[4]["word"] == "Bad: Not a style I like"
+    # a reason added on the page after a press makes that press's Undo stale
+    done = client.get(path, headers=press).text  # Bad on 7 again
+    form7 = dict(re.findall(r'name="(\w+)" value="([^"]*)"', done)) | {"undo": "1"}
+    client.post("/listing/7/vote", data={"rating": "bad:price"})
+    assert "Left as it is" in client.post("/mail/rate", data=form7).text
+    assert votes.of(db, [7])[7]["reasons"] == ["price"]
     # the same Undo sent twice does nothing the second time
     assert "Left as it is" in client.post("/mail/rate", data=form).text
     # a listing with no page is a 404
@@ -528,6 +534,12 @@ def test_the_phone_is_refused_a_rating_made_from_a_stale_version(made):
     late = client.put("/api/v1/listings/1/vote", json={"rating": "good", "version": seen})
     assert late.status_code == 409 and late.json()["current"] == votes.rev(db, 1)
     assert votes.of(db, [1])[1]["rating"] == "bad"
+    # a listing never rated reads as version 0, and a first rating from that is taken
+    first = {"rating": "good", "version": votes.rev(db, 7)}
+    assert (
+        first["version"] == 0
+        and client.put("/api/v1/listings/7/vote", json=first).status_code == 200
+    )
     now = {"rating": "good", "version": votes.rev(db, 1)}
     assert client.put("/api/v1/listings/1/vote", json=now).json()["vote"]["rating"] == "good"
 

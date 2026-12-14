@@ -75,8 +75,11 @@ def put(
         raise ValueError("A rating is good or bad.")
     if set(reasons) - set(REASONS):
         raise ValueError("That is not a reason Okimono knows.")
-    kept = [k for k in REASONS if k in reasons] if rating == "bad" else []
-    # a listing never rated has no row yet; its version starts from the clock
+    kept = json.dumps([k for k in REASONS if k in reasons] if rating == "bad" else [])
+    # a listing never rated has no row yet, and reads as version 0 (``rev``); its row's
+    # version starts from the clock
+    if seen == 0 and not db.one("SELECT 1 FROM votes WHERE listing_id = ?", listing_id):
+        seen = None
     db.run(
         "INSERT OR IGNORE INTO votes (listing_id, at, name, rev)"
         " SELECT id, ?, name, CAST(strftime('%s', 'now') AS INTEGER) FROM listings WHERE id = ?",
@@ -85,12 +88,18 @@ def put(
     )
     done = verdict.put(db, "votes", listing_id, rating, seen, **STORE)
     if done:
+        # only while the rating is as that write left it, and a change of reasons is a
+        # change: an Undo made before it is then stale
         db.run(
-            "UPDATE votes SET reasons = ?, name = COALESCE((SELECT name FROM listings"
-            " WHERE id = votes.listing_id), name) WHERE listing_id = ?",
-            json.dumps(kept),
+            "UPDATE votes SET rev = rev + (reasons != ?), reasons = ?,"
+            " name = COALESCE((SELECT name FROM listings WHERE id = votes.listing_id), name)"
+            " WHERE listing_id = ? AND rev = ?",
+            kept,
+            kept,
             listing_id,
+            done[1],
         )
+        return done[0], rev(db, listing_id)
     return done
 
 
@@ -98,7 +107,9 @@ def clear(db: DB, listing_id: int, seen: int | None = None) -> tuple[str, int] |
     """Take the rating away; the row stays, unrated, so its version goes on counting."""
     done = verdict.put(db, "votes", listing_id, "", seen, **STORE)
     if done:
-        db.run("UPDATE votes SET reasons = '[]' WHERE listing_id = ?", listing_id)
+        db.run(
+            "UPDATE votes SET reasons = '[]' WHERE listing_id = ? AND rev = ?", listing_id, done[1]
+        )
     return done
 
 
