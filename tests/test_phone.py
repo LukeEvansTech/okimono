@@ -5,6 +5,7 @@ import datetime as dt
 import json
 import os
 import re
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -565,6 +566,41 @@ def test_ratings_from_before_the_version_are_all_kept(tmp_path):
     ]
     assert votes.rev(db, 4) > votes.rev(db, 1) > 0
     assert votes.of(open_db(path), [4])[4]["reasons"] == ["price"]  # opened again, unchanged
+
+
+def test_the_last_mail_is_resent_as_it_looks_now_writing_nothing(made, monkeypatch, capsys):
+    from okimono import __main__ as cli
+
+    _, db, _ = made
+    seed(db)
+    monkeypatch.setenv("OKIMONO_PUBLIC_URL", "https://okimono.example.test")
+    monkeypatch.setenv("OKIMONO_SMTP_HOST", "smtp.example.test")
+    monkeypatch.setenv("OKIMONO_MAIL_FROM", "noreply@example.test")
+    monkeypatch.setenv("OKIMONO_MAIL_TO", "me@example.test")
+    db.put(sweep.LAST_MAIL, db.get(sweep.LAST_MAIL, {}) | {"subject": "Okimono: 2 for you"})
+    sweep.rate_links(db, config.load())(1)  # the signing key, there since the first mail
+    sent = []
+    monkeypatch.setattr(sweep.mail, "send", lambda *a: sent.append(a) or "sent")
+    monkeypatch.setattr(sweep.notify, "send", lambda *a, **k: pytest.fail("no alert"))
+    path = config.load().common.db_path
+
+    def everything():
+        with sqlite3.connect(path) as c:
+            return list(c.iterdump())
+
+    open_db(path)  # the twin links the seed left unrecorded, as a live database has them
+    before = everything()
+    assert cli.main(["resend"]) == 0
+    assert everything() == before
+    ((_, _, _, to, subject, html, *_),) = sent
+    assert (to, subject) == ("me@example.test", "Okimono: 2 for you (resent)")
+    # the statue two shops list has a line for each, and every card its Good and Bad
+    assert "Open at Example Collectibles" in html and "Open at Sample Figures" in html
+    assert html.count("/mail/rate?") == 4 and "Robot pilot" not in html  # 4 is rated bad
+    assert "1 of 2 picks from several shops" in capsys.readouterr().out
+    # with nothing mailed yet there is nothing to resend
+    db.run("DELETE FROM kv WHERE key = ?", sweep.LAST_MAIL)
+    assert cli.main(["resend"]) == 1 and len(sent) == 1
 
 
 def test_the_last_mail_is_whole_however_old_its_listings(made, monkeypatch):
