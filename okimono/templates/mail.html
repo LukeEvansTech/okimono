@@ -31,26 +31,13 @@
   {% endfor %}
   {% if rest %}
   {{ m.section(d, "Everything else new") }}
-  <tr>
-    <td style="padding:8px 14px 0">
-      <table width="100%" cellspacing="0" cellpadding="0" role="presentation">
-        {% for pair in rest | batch(2) %}
-        <tr>
-          {% for r in pair %}
-          <td width="50%" valign="top" style="padding:6px">
-            <a href="{{ link('/listing/' ~ r.id) }}" class="fk-ink" style="text-decoration:none;color:{{ d.light.ink }}">
-              {% if src(r.photo) %}<img src="{{ src(r.photo) }}" width="266" alt="" class="fk-well" style="width:100%;display:block;border-radius:6px;background:{{ d.light.well }}" />{% endif %}
-              <div style="font-size:14px;line-height:1.3;margin-top:6px;font-weight:600">{{ r.name }}</div>
-            </a>
-            {% for x in r.shops or [r] %}<div class="fk-muted" style="font-size:13px;color:{{ d.light.muted }}">{{ [x.source, x.price] | select | join(' · ') }}</div>{% endfor %}
-            <div>{{ m.choice_links(d, choices(r.id)) }}</div>
-          </td>
-          {% endfor %}
-        </tr>
-        {% endfor %}
-      </table>
-    </td>
-  </tr>
+  {% set items = [] %}
+  {% for r in rest %}
+    {% set lines = [] %}
+    {% for x in r.shops or [r] %}{% set _ = lines.append([x.source, x.price] | select | join(' · ')) %}{% endfor %}
+    {% set _ = items.append({"name": r.name, "url": link('/listing/' ~ r.id), "photo": src(r.photo), "facts": lines, "choices": choices(r.id)}) %}
+  {% endfor %}
+  {{ m.grid(d, items) }}
   {% endif %}
   {{ m.end(d, coverage, web[0], web[1]) }}
 {% endcall %}
