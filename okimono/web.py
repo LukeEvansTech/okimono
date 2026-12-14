@@ -89,7 +89,7 @@ def rate_page(db: DB):
         found = []
         for r in rows:
             held = views.rated_id(db, r["id"])
-            had = votes.of(db, [held]).get(held)
+            had = db.one("SELECT rating, rev FROM votes WHERE listing_id = ?", held)
             found.append(
                 {
                     "key": r["id"],
@@ -97,8 +97,8 @@ def rate_page(db: DB):
                     "url": f"/listing/{r['id']}",
                     "photo": f"/img/{r['photo']}" if r["photo"] else "",
                     "facts": " · ".join(x for x in (r["source"], r["price"]) if x),
-                    "rating": had["rating"] if had else "",
-                    "version": votes.rev(db, held),
+                    "rating": (had["rating"] or "") if had else "",
+                    "version": had["rev"] if had else 0,
                 }
             )
         return found
@@ -107,12 +107,14 @@ def rate_page(db: DB):
         if not key.isdecimal() or not votes.shown(db, int(key)):
             return None
         held = views.rated_id(db, int(key))
-        if not rating:
-            return votes.clear(db, held, seen=seen)
-        done = votes.put(db, held, rating, seen=seen)
-        if done:
-            views.settle(db, held)
-        return done
+        done = (
+            votes.put(db, held, rating, seen=seen) if rating else votes.clear(db, held, seen=seen)
+        )
+        if not done:
+            return None
+        views.settle(db, held)
+        # the version the page shows next: of whichever listing now holds the statue's rating
+        return done[0], votes.rev(db, views.rated_id(db, int(key)))
 
     return items, rate
 

@@ -545,6 +545,9 @@ def test_every_listing_a_mail_named_is_rated_on_one_page(made):
 
     done = press(0, "maybe", 0)
     assert done.status_code == 200 and votes.of(db, [7])[7]["rating"] == "maybe"
+    assert "maybe" not in [
+        r["rating"] for r in votes.for_prompt(db)
+    ]  # the judge reads good and bad
     seen = done.json()["version"]
     again = press(0, "maybe", seen)  # the same again takes it off
     assert again.json()["rating"] == "" and votes.of(db, [7]) == {}

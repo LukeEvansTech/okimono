@@ -147,7 +147,7 @@ def for_prompt(db: DB) -> list[dict]:
     listing had when it was rated."""
     rows = db.all(
         "SELECT v.name, l.source, v.rating, v.reasons FROM votes v"
-        " JOIN listings l ON l.id = v.listing_id WHERE v.rating IS NOT NULL ORDER BY v.at DESC, v.listing_id DESC LIMIT ?",
+        " JOIN listings l ON l.id = v.listing_id WHERE v.rating IN ('good', 'bad') ORDER BY v.at DESC, v.listing_id DESC LIMIT ?",
         PROMPT_CAP,
     )
     return [
