@@ -16,7 +16,7 @@ import logging
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from fieldkit import collect, design, images, mail, notify, runs, seen
+from fieldkit import collect, design, images, mail, notify, pages, runs, seen
 from fieldkit.db import DB
 from fieldkit.llm import LLM
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -340,6 +340,18 @@ def notes_for(sorted_: dict) -> list[str]:
     return out + sorted_.get("notes", [])
 
 
+# Where a Good or Bad pressed in the mail is recorded.
+MAIL_RATE = "/mail/rate"
+
+
+def rate_links(db: DB, s: Settings):
+    """The Good and Bad links under a listing in the mail, each signed by the app."""
+    return lambda listing_id: [
+        (word, pages.mail_link(db, s.common, MAIL_RATE, listing=listing_id, rating=rating), tone)
+        for word, rating, tone in (("Good", "good", "ok"), ("Bad", "bad", "bad"))
+    ]
+
+
 def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     s: Settings,
     picks: list,
@@ -349,8 +361,10 @@ def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     subject: str,
     heading: str,
     summary: str = "",
+    choices=lambda _id: [],
 ):
-    """(html, text, photos) for the mail and for its copy on the web."""
+    """(html, text, photos) for the mail and for its copy on the web. ``choices`` gives the
+    links to press under a listing (``rate_links``)."""
     c = s.common
     photos = mail.Photos(domain=c.name, limit=MAX_PICKS + MAX_REST + 1)
     photos.add("icon", design.icon_jpeg("okimono"))
@@ -377,6 +391,7 @@ def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     # Where the mail's listings are rated; only a mail with listings has any.
     ctx["rate"] = c.link("/today") if picks or rest else ""
     ctx["link"] = c.link
+    ctx["choices"] = choices
     tpl = ENV.get_template("mail.html")
     html = tpl.render(src=photos.src, icon=photos.src("icon"), **ctx)
     web = tpl.render(
@@ -424,6 +439,7 @@ def deliver(db: DB, s: Settings, run_id: int, sorted_: dict, send: bool) -> str:
         notes_for(sorted_),
         subject,
         f"{len(picks)} for you, {len(rest)} other new",
+        choices=rate_links(db, s),
     )
     owned = list(dict.fromkeys(m["id"] for r in picks + rest for m in r["shops"]))
     saved = {"subject": subject, "html": web, "ids": owned}

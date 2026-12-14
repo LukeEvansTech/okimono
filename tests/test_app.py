@@ -715,6 +715,8 @@ def test_pages_mail_and_alert_follow_the_shared_design(env, monkeypatch):
     # the mail opens with the way to rate it, and the page it links to holds its listing
     assert mail.index('href="https://okimono.example.test/today"') < mail.index("Turtle statue")
     assert "Rate these listings" in mail and "Turtle statue" in client.get("/today").text
+    # and each listing carries its own Good and Bad, signed
+    assert mail.count("/mail/rate?") == 2 and "rating=bad&amp;sig=" in mail
     heartbeat = sweep.render(s, [], [], [], [], "Okimono: nothing new", "Nothing new")[0]
     assert "Open Okimono" in heartbeat and "/mail" not in heartbeat and "/today" not in heartbeat
 
