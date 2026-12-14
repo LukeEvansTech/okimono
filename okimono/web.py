@@ -10,7 +10,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from fieldkit import design, guard, images, metrics, pages, runs, scheduler
+from fieldkit import design, guard, images, metrics, pages, runs, scheduler, verdict
 from fieldkit.db import DB
 
 from . import collection, phone, profile, sweep, views, votes
@@ -36,18 +36,9 @@ TABS = [
 def mail_rate(db: DB):
     """``act`` and ``undo`` for ``pages.mail_action``: a Good or Bad pressed in the mail, set
     through the write the phone's rating uses. ``act`` also answers what it replaced and the
-    rating it left, so Undo puts that back, and only while the rating is as the press left it."""
+    version it left, so Undo puts that back, and only while the rating is as the press left it."""
     # shortcut: Undo puts back the holder's rating and reasons only: not a twin's rating the
-    # press cleared, nor the name it was rated under, and "as the press left it" is to the
-    # second. Give votes a revision and keep the whole row if an Undo ever loses something.
-
-    def now(held: int) -> tuple[str, str, str]:
-        """The rating, its reasons, and both with when it was set: what a press left."""
-        v = db.one("SELECT rating, reasons, at FROM votes WHERE listing_id = ?", held)
-        if not v:
-            return "", "", ""
-        why = ",".join(json.loads(v["reasons"]))
-        return v["rating"], why, f"{v['rating']} {why} {v['at']}"
+    # press cleared, nor the name it was rated under. Keep the whole row if that ever matters.
 
     def settle(fields: dict[str, str], back: bool) -> tuple:
         asked, rating = fields.get("listing", ""), fields.get("rating", "")
@@ -59,19 +50,26 @@ def mail_rate(db: DB):
         there = f"/listing/{asked}"
         if not back:
             held = views.rated_id(db, int(asked))
-            was, why, _ = now(held)
-            if was != rating:  # pressed again it changes nothing, and a bad keeps its reasons
-                votes.put(db, held, rating)
+            had = votes.of(db, [held]).get(held) or {"rating": "", "reasons": []}
+            left = votes.rev(db, held)
+            if had["rating"] != rating:  # pressed again it changes nothing: a bad keeps its reasons
+                left = (votes.put(db, held, rating) or ("", left))[1]
                 views.settle(db, held)
-            kept = {"held": held, "was": was, "why": why, "left": now(held)[2]}
-            return f"Rated {rating}", f"{name} is rated {rating}.", there, kept
-        held = int(fields["held"]) if fields.get("held", "").isdecimal() else 0
-        if not now(held)[2] or now(held)[2] != fields.get("left"):
+            kept = {"held": held, "was": had["rating"], "why": ",".join(had["reasons"])}
+            return f"Rated {rating}", f"{name} is rated {rating}.", there, kept | {"version": left}
+        key, seen = fields.get("held", ""), fields.get("version", "")
+        try:
+            if not key.isdecimal() or not seen.isdecimal():
+                raise verdict.Stale(0)
+            if fields.get("was"):
+                why = [k for k in fields.get("why", "").split(",") if k]
+                votes.put(db, int(key), fields["was"], why, seen=int(seen))
+            else:
+                votes.clear(db, int(key), seen=int(seen))
+        except verdict.Stale:
             return "Left as it is", f"{name} has changed since, so nothing was changed.", there
         if not fields.get("was"):
-            votes.clear(db, held)
             return "Rating removed", f"{name} is unrated again.", there
-        votes.put(db, held, fields["was"], [k for k in fields.get("why", "").split(",") if k])
         return "Rating put back", f"{name} is rated {fields['was']} again.", there
 
     return (lambda fields: settle(fields, False)), (lambda fields: settle(fields, True))

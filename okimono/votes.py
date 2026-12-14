@@ -44,7 +44,9 @@ def of(db: DB, ids: list[int]) -> dict[int, dict]:
             "reasons": json.loads(r["reasons"]),
             "word": word(r["rating"], json.loads(r["reasons"])),
         }
-        for r in db.all(f"SELECT * FROM votes WHERE listing_id IN ({marks})", *ids)
+        for r in db.all(
+            f"SELECT * FROM votes WHERE rating IS NOT NULL AND listing_id IN ({marks})", *ids
+        )
     }
 
 
@@ -55,28 +57,68 @@ def word(rating: str, reasons: list[str]) -> str:
     return f"{said}: {why}" if why else said
 
 
-def put(db: DB, listing_id: int, rating: str, reasons: list[str] | tuple[str, ...] = ()) -> None:
-    """Set the rating. Bad may say why or not (a swipe on the phone does not); good carries
-    no reason."""
+# The table's columns, as fieldkit's verdict store is told them.
+STORE = {"value": "rating", "version": "rev", "when": "at", "id": "listing_id"}
+
+
+def put(
+    db: DB,
+    listing_id: int,
+    rating: str,
+    reasons: list[str] | tuple[str, ...] = (),
+    seen: int | None = None,
+) -> tuple[str, int] | None:
+    """Set the rating through fieldkit's verdict store: what it replaced and the version it
+    left, or None for no such listing. Bad may say why or not (a swipe on the phone does
+    not); good carries no reason. With ``seen``, ``verdict.Stale`` when it changed since."""
     if rating not in ("good", "bad"):
         raise ValueError("A rating is good or bad.")
     if set(reasons) - set(REASONS):
         raise ValueError("That is not a reason Okimono knows.")
-    kept = [k for k in REASONS if k in reasons] if rating == "bad" else []
+    kept = json.dumps([k for k in REASONS if k in reasons] if rating == "bad" else [])
+    # a listing never rated has no row yet, and reads as version 0 (``rev``); its row's
+    # version starts from the clock
+    if seen == 0 and not db.one("SELECT 1 FROM votes WHERE listing_id = ?", listing_id):
+        seen = None
     db.run(
-        "INSERT INTO votes (listing_id, rating, reasons, at, name)"
-        " SELECT id, ?, ?, ?, name FROM listings WHERE id = ?"
-        " ON CONFLICT (listing_id) DO UPDATE SET rating = excluded.rating,"
-        " reasons = excluded.reasons, at = excluded.at, name = excluded.name",
-        rating,
-        json.dumps(kept),
+        "INSERT OR IGNORE INTO votes (listing_id, at, name, rev)"
+        " SELECT id, ?, name, CAST(strftime('%s', 'now') AS INTEGER) FROM listings WHERE id = ?",
         runs.now(),
         listing_id,
     )
+    done = verdict.put(db, "votes", listing_id, rating, seen, **STORE)
+    if done:
+        # only while the rating is as that write left it, and a change of reasons is a
+        # change: an Undo made before it is then stale
+        db.run(
+            "UPDATE votes SET rev = rev + (reasons != ?), reasons = ?,"
+            " at = CASE WHEN reasons != ? THEN datetime('now') ELSE at END,"
+            " name = COALESCE((SELECT name FROM listings WHERE id = votes.listing_id), name)"
+            " WHERE listing_id = ? AND rev = ?",
+            kept,
+            kept,
+            kept,
+            listing_id,
+            done[1],
+        )
+        return done[0], rev(db, listing_id)
+    return done
 
 
-def clear(db: DB, listing_id: int) -> None:
-    db.run("DELETE FROM votes WHERE listing_id = ?", listing_id)
+def clear(db: DB, listing_id: int, seen: int | None = None) -> tuple[str, int] | None:
+    """Take the rating away; the row stays, unrated, so its version goes on counting."""
+    done = verdict.put(db, "votes", listing_id, "", seen, **STORE)
+    if done:
+        db.run(
+            "UPDATE votes SET reasons = '[]' WHERE listing_id = ? AND rev = ?", listing_id, done[1]
+        )
+    return done
+
+
+def rev(db: DB, listing_id: int) -> int:
+    """The version of the listing's rating; 0 when it was never rated."""
+    row = db.one("SELECT rev FROM votes WHERE listing_id = ?", listing_id)
+    return int(row["rev"]) if row else 0
 
 
 def click(db: DB, listing_id: int, value: str) -> None:
@@ -105,7 +147,7 @@ def for_prompt(db: DB) -> list[dict]:
     listing had when it was rated."""
     rows = db.all(
         "SELECT v.name, l.source, v.rating, v.reasons FROM votes v"
-        " JOIN listings l ON l.id = v.listing_id ORDER BY v.at DESC, v.listing_id DESC LIMIT ?",
+        " JOIN listings l ON l.id = v.listing_id WHERE v.rating IS NOT NULL ORDER BY v.at DESC, v.listing_id DESC LIMIT ?",
         PROMPT_CAP,
     )
     return [

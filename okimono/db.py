@@ -9,6 +9,22 @@ from pathlib import Path
 from fieldkit import llm_cache, runs, seen
 from fieldkit.db import DB, add_column
 
+# Luke's own rating of a listing, 'good' or 'bad' (NULL once cleared); reasons is a JSON list
+# of votes.REASONS keys, empty unless bad. Kept by the listing shown when it was rated. rev
+# counts its changes (fieldkit.verdict), a new row starting from the clock.
+VOTES = """
+CREATE TABLE IF NOT EXISTS votes (
+    listing_id INTEGER PRIMARY KEY,
+    rating TEXT,
+    reasons TEXT NOT NULL DEFAULT '[]',
+    at TEXT NOT NULL,
+    -- The listing's name when it was rated: what the judge is shown, whatever a shop renames
+    -- it to later.
+    name TEXT NOT NULL DEFAULT '',
+    rev INTEGER NOT NULL DEFAULT 0
+);
+"""
+
 SCHEMA = runs.SCHEMA + seen.SCHEMA + llm_cache.SCHEMA + """
 CREATE TABLE IF NOT EXISTS listings (
     id INTEGER PRIMARY KEY,
@@ -52,17 +68,6 @@ CREATE TABLE IF NOT EXISTS piece_photos (
     -- The link the photo was fetched from; a link that differs is still owed a fetch.
     fetched TEXT NOT NULL DEFAULT ''
 );
--- Luke's own rating of a listing, 'good' or 'bad'; reasons is a JSON list of votes.REASONS
--- keys, empty unless bad. Kept by the listing shown when it was rated.
-CREATE TABLE IF NOT EXISTS votes (
-    listing_id INTEGER PRIMARY KEY,
-    rating TEXT NOT NULL,
-    reasons TEXT NOT NULL DEFAULT '[]',
-    at TEXT NOT NULL,
-    -- The listing's name when it was rated: what the judge is shown, whatever a shop renames
-    -- it to later.
-    name TEXT NOT NULL DEFAULT ''
-);
 CREATE TABLE IF NOT EXISTS collection (
     id TEXT PRIMARY KEY,
     item TEXT NOT NULL,
@@ -81,11 +86,24 @@ CREATE TABLE IF NOT EXISTS collection (
     notes TEXT NOT NULL DEFAULT '[]',
     parcels TEXT NOT NULL DEFAULT '[]'
 );
-"""
+""" + VOTES
 
 
 def migrate(c: sqlite3.Connection) -> None:
     """Columns added after the first release go here, one ``add_column`` each."""
+    # votes from before it had rev: rating could not be NULL there, so the table is made
+    # again and every row carried over as it was, its rev starting from when it was rated.
+    if "rev" not in [r[1] for r in c.execute("PRAGMA table_info(votes)")]:
+        if not c.in_transaction:
+            c.execute("BEGIN IMMEDIATE")  # all of it or none: a table renamed and not remade
+        c.execute("ALTER TABLE votes RENAME TO votes_before_rev")
+        c.execute(VOTES)
+        c.execute(
+            "INSERT INTO votes (listing_id, rating, reasons, at, name, rev)"
+            " SELECT listing_id, rating, reasons, at, name,"
+            " COALESCE(CAST(strftime('%s', at) AS INTEGER), 0) FROM votes_before_rev"
+        )
+        c.execute("DROP TABLE votes_before_rev")
     # The id of the first listing of the statue this one shares with another shop; NULL when
     # alone. A head has NULL and is named by the others.
     add_column(c, "listings", "twin_of", "INTEGER")

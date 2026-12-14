@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from fieldkit import runs
-from okimono import collection, config, phone, profile, sweep, views, votes
+from okimono import collection, config, judge, phone, profile, sweep, views, votes
 from okimono.db import open_db
 from okimono.web import create_app
 
@@ -469,6 +469,10 @@ def test_the_judge_reads_the_latest_ratings(made):
     # a shop's later rename does not put the rating on a name that was never rated
     db.run("UPDATE listings SET name = 'Grim Baron' WHERE id = 1")
     assert votes.for_prompt(db)[1]["name"] == "Captain Wren on deck"
+    told = judge._rated(votes.for_prompt(db))  # pylint: disable=protected-access
+    assert told.startswith("Rated good:\n- ") and '"Captain Wren on deck" at ' in told
+    assert "Rated bad:\n- " in told and ": Not a character I collect, Too expensive" in told
+    assert judge._rated([]) == ""  # pylint: disable=protected-access
 
 
 def test_a_rating_pressed_in_the_mail_is_recorded_once_and_undone(made):
@@ -503,14 +507,64 @@ def test_a_rating_pressed_in_the_mail_is_recorded_once_and_undone(made):
     votes.put(db, 4, "bad", ["style"])
     assert "Left as it is" in client.post("/mail/rate", data=form).text
     assert votes.of(db, [4])[4]["reasons"] == ["style"]
-    votes.put(db, 4, "good")
-    db.run("UPDATE votes SET at = ? WHERE listing_id = 4", form["left"].split(" ", 2)[2])
+    # pressed on what it is now, Undo puts back that rating and its reason
+    done = client.get(good4[good4.index("/mail/rate") :], headers=press).text
+    form = dict(re.findall(r'name="(\w+)" value="([^"]*)"', done)) | {"undo": "1"}
     assert "Rating put back" in client.post("/mail/rate", data=form).text
-    assert votes.of(db, [4])[4]["word"] == "Bad: Not a character I collect, Too expensive"
+    assert votes.of(db, [4])[4]["word"] == "Bad: Not a style I like"
+    # a reason added on the page after a press makes that press's Undo stale
+    done = client.get(path, headers=press).text  # Bad on 7 again
+    form7 = dict(re.findall(r'name="(\w+)" value="([^"]*)"', done)) | {"undo": "1"}
+    client.post("/listing/7/vote", data={"rating": "bad:price"})
+    assert "Left as it is" in client.post("/mail/rate", data=form7).text
+    assert votes.of(db, [7])[7]["reasons"] == ["price"]
+    # the same Undo sent twice does nothing the second time
+    assert "Left as it is" in client.post("/mail/rate", data=form).text
     # a listing with no page is a 404
     gone = sweep.rate_links(db, s)(5)[0][1]
     assert client.get(gone[gone.index("/mail/rate") :], headers=press).status_code == 404
     assert good != bad
+
+
+def test_the_phone_is_refused_a_rating_made_from_a_stale_version(made):
+    client, db, _ = made
+    seed(db)
+    seen = votes.rev(db, 1)
+    votes.put(db, 1, "bad")  # changed elsewhere since the phone read it
+    late = client.put("/api/v1/listings/1/vote", json={"rating": "good", "version": seen})
+    assert late.status_code == 409 and late.json()["current"] == votes.rev(db, 1)
+    assert votes.of(db, [1])[1]["rating"] == "bad"
+    # a listing never rated reads as version 0, and a first rating from that is taken
+    first = {"rating": "good", "version": votes.rev(db, 7)}
+    assert (
+        first["version"] == 0
+        and client.put("/api/v1/listings/7/vote", json=first).status_code == 200
+    )
+    now = {"rating": "good", "version": votes.rev(db, 1)}
+    assert client.put("/api/v1/listings/1/vote", json=now).json()["vote"]["rating"] == "good"
+
+
+def test_ratings_from_before_the_version_are_all_kept(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "okimono.db"
+    c = sqlite3.connect(path)
+    c.executescript(
+        "CREATE TABLE votes (listing_id INTEGER PRIMARY KEY, rating TEXT NOT NULL,"
+        " reasons TEXT NOT NULL DEFAULT '[]', at TEXT NOT NULL, name TEXT NOT NULL DEFAULT '');"
+        "INSERT INTO votes VALUES (1, 'good', '[]', '2026-01-02 07:00:00', 'A');"
+        """INSERT INTO votes VALUES (4, 'bad', '["price"]', '2026-01-03 08:00:00', 'B');"""
+    )
+    c.commit()
+    c.close()
+    db = open_db(path)
+    kept = [tuple(r) for r in db.all("SELECT listing_id, rating, reasons, at, name FROM votes")]
+    assert kept == [
+        (1, "good", "[]", "2026-01-02 07:00:00", "A"),
+        (4, "bad", '["price"]', "2026-01-03 08:00:00", "B"),
+    ]
+    assert votes.rev(db, 4) > votes.rev(db, 1) > 0
+    assert votes.of(open_db(path), [4])[4]["reasons"] == ["price"]  # opened again, unchanged
 
 
 def test_the_last_mail_is_whole_however_old_its_listings(made, monkeypatch):
