@@ -37,6 +37,9 @@ def mail_rate(db: DB):
     """``act`` and ``undo`` for ``pages.mail_action``: a Good or Bad pressed in the mail, set
     through the write the phone's rating uses. ``act`` also answers what it replaced and the
     rating it left, so Undo puts that back, and only while the rating is as the press left it."""
+    # shortcut: Undo puts back the holder's rating and reasons only: not a twin's rating the
+    # press cleared, nor the name it was rated under, and "as the press left it" is to the
+    # second. Give votes a revision and keep the whole row if an Undo ever loses something.
 
     def now(held: int) -> tuple[str, str, str]:
         """The rating, its reasons, and both with when it was set: what a press left."""
