@@ -3,6 +3,7 @@
 python -m okimono serve                         # web UI on :8080 plus the scheduled sweeps
 python -m okimono sweep [--no-notify]           # one sweep now
 python -m okimono push-test                     # one test alert to every registered phone
+python -m okimono resend                        # the last mail again, as it looks now; writes nothing
 python -m okimono sweep --sample N              # judge the N newest per shop; no mail, nothing marked
 python -m okimono backlog [--cap N] [--no-notify]  # judge what a baseline stored; mail the picks
 python -m okimono twins [--cap N]               # link stored picks that are the same statue
@@ -21,7 +22,7 @@ from pathlib import Path
 from fieldkit import push
 from fieldkit.db import DB
 
-from . import collection, config, profile, sweep
+from . import collection, config, profile, sweep, views
 from .db import open_db
 
 
@@ -30,6 +31,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("serve")
     sub.add_parser("push-test")
+    sub.add_parser("resend")
     sw = sub.add_parser("sweep")
     sw.add_argument("--no-notify", action="store_true")
     sw.add_argument("--sample", type=int, default=0)
@@ -56,6 +58,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if a.cmd == "push-test":
         return push_test(db, s)
+    if a.cmd == "resend":
+        return resend(db, s)
     if a.cmd == "load":
         data = json.loads(a.file.read_text(encoding="utf-8"))
         if a.kind == "collection":
@@ -89,6 +93,34 @@ def push_test(db: DB, s: config.Settings) -> int:
     results = push.test(db, s.common)
     print(push.report(results))
     return 0 if results and all(r.status == 200 for r in results) else 1
+
+
+def resend(db: DB, s: config.Settings) -> int:
+    """The last mail again, in today's layout, to the usual address, its subject marked
+    "(resent)": its listings as Today shows them (one per statue, none rated bad). It writes
+    nothing: no run, no listing marked mailed, no new last mail, no alert, no history line.
+    0 when the mail server took it."""
+    m = db.get(sweep.LAST_MAIL, None)
+    cards = views.last_mail_cards(db)
+    picks, rest = cards["picks"], cards["other"]
+    c = s.common
+    if not m or not picks + rest:
+        print("No mail to resend.")
+        return 1
+    if not c.mail_on:
+        print("Mail is off.")
+        return 1
+    subject = f"{m['subject']} (resent)"
+    heading = f"{len(picks)} for you, {len(rest)} other new"
+    choices = sweep.rate_links(db, s)
+    html, text, photos, _ = sweep.render(s, picks, rest, [], [], subject, heading, choices=choices)
+    to, frm = c.mail_to, c.mail_from
+    result = sweep.mail.send(
+        c.smtp_host, c.smtp_port, frm, to, subject, html, text, photos, "Okimono"
+    )
+    shops = sum(len(r["shops"]) > 1 for r in picks)
+    print(f"{result}: {subject} ({shops} of {len(picks)} picks from several shops)")
+    return 0 if result == "sent" else 1
 
 
 if __name__ == "__main__":
