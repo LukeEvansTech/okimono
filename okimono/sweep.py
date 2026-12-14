@@ -351,9 +351,14 @@ def rate_links(db: DB, s: Settings):
     return lambda listing_id: verdict.mail(db, s.common, MAIL_RATE, listing=listing_id)
 
 
-def rate_link(db: DB, s: Settings, picks: list, rest: list) -> str:
-    """The mail's "Rate these" link: its listings in the mail's order, picks first."""
-    return verdict.rate_link(db, s.common, RATE_PAGE, [r["id"] for r in picks + rest])
+def rate_link(db: DB, s: Settings, picks: list, rest: list) -> dict[str, str]:
+    """The mail's "Rate these" and "Rate in the app" links (``render``'s ``rate`` and
+    ``rate_app``): its listings in the mail's order, picks first."""
+    keys = [r["id"] for r in picks + rest]
+    return {
+        "rate": verdict.rate_link(db, s.common, RATE_PAGE, keys),
+        "rate_app": verdict.rate_app_link(db, s.common, RATE_PAGE, keys),
+    }
 
 
 def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -367,6 +372,7 @@ def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     summary: str = "",
     choices=lambda _id: [],
     rate: str = "",
+    rate_app: str = "",
 ):
     """(html, text, photos) for the mail and for its copy on the web. ``choices`` gives the
     links to press under a listing (``rate_links``)."""
@@ -393,7 +399,7 @@ def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
             else (c.link("/new"), "Open Okimono")
         ),
     }
-    ctx["rate"] = rate
+    ctx["rate"], ctx["rate_app"] = rate, rate_app
     ctx["link"] = c.link
     ctx["choices"] = choices
     tpl = ENV.get_template("mail.html")
@@ -444,7 +450,7 @@ def deliver(db: DB, s: Settings, run_id: int, sorted_: dict, send: bool) -> str:
         subject,
         f"{len(picks)} for you, {len(rest)} other new",
         choices=rate_links(db, s),
-        rate=rate_link(db, s, picks, rest),
+        **rate_link(db, s, picks, rest),
     )
     owned = list(dict.fromkeys(m["id"] for r in picks + rest for m in r["shops"]))
     saved = {"subject": subject, "html": web, "ids": owned}

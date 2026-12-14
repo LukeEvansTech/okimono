@@ -122,7 +122,7 @@ def resend(db: DB, s: config.Settings) -> int:
         subject,
         heading,
         choices=choices,
-        rate=sweep.rate_link(db, s, picks, rest),
+        **sweep.rate_link(db, s, picks, rest),
     )
     to, frm = c.mail_to, c.mail_from
     result = sweep.mail.send(
