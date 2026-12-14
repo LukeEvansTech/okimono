@@ -141,7 +141,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
 
     @app.get("/today", response_class=HTMLResponse)
     def today(request: Request):
-        mail = views.last_mail_cards(db, hide_bad=False)
+        mail = views.last_mail_cards(db)
         return page(
             request, "new.html", "new", picks=mail["picks"], rest=mail["other"], mailed=mail["at"]
         )

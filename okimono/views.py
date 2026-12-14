@@ -98,7 +98,7 @@ def settle(db: DB, held: int) -> None:
             votes.clear(db, m["id"])
 
 
-def _cards(db: DB, rows: list, hide_bad: bool = True) -> dict[str, list[dict]]:
+def _cards(db: DB, rows: list) -> dict[str, list[dict]]:
     """These listings as cards, one per statue with Luke's rating of it, in New's two parts.
     A statue he rated bad is left out: rating it bad is how he puts it away. Its own page
     still opens, and clearing the rating brings it back."""
@@ -107,8 +107,7 @@ def _cards(db: DB, rows: list, hide_bad: bool = True) -> dict[str, list[dict]]:
     # key it by the statue if a group's first listing ever changes under a rating.
     rated = votes.of(db, [m["id"] for r in cards for m in r["shops"]])
     cards = [r | {"vote": rated.get(_holder(r["shops"], rated, r["id"]))} for r in cards]
-    if hide_bad:
-        cards = [r for r in cards if (r["vote"] or {}).get("rating") != "bad"]
+    cards = [r for r in cards if (r["vote"] or {}).get("rating") != "bad"]
     return {
         "picks": [r for r in cards if (r["liked"] or 0) >= 2],
         "other": [r for r in cards if (r["liked"] or 0) < 2],
@@ -126,11 +125,10 @@ def new_cards(db: DB) -> dict[str, list[dict]]:
     return _cards(db, db.all(f"{SHOWN}{NEWEST} LIMIT ?", NEW_LIMIT))
 
 
-def last_mail_cards(db: DB, hide_bad: bool = True) -> dict:
+def last_mail_cards(db: DB) -> dict:
     """The last mail's listings as New shows them, there to be rated: when it was made, and
     its cards in New's two parts. Read by the mail's own ids, so a mail of older listings
-    (a backlog) is whole. The web page keeps the ones rated bad (``hide_bad`` off): its
-    buttons add a second reason to a rating already set."""
+    (a backlog) is whole."""
     m = db.get(sweep.LAST_MAIL, None) or {}
     ids = list(m.get("ids", []))
     marks = ",".join("?" * len(ids))
@@ -141,7 +139,7 @@ def last_mail_cards(db: DB, hide_bad: bool = True) -> dict:
     def place(card: dict) -> int:
         return min(at.get(x["id"], len(ids)) for x in card["shops"])
 
-    parts = {k: sorted(v, key=place) for k, v in _cards(db, rows, hide_bad).items()}
+    parts = {k: sorted(v, key=place) for k, v in _cards(db, rows).items()}
     return {"at": m.get("at")} | parts
 
 

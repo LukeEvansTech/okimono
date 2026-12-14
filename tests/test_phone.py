@@ -350,7 +350,7 @@ def test_a_listing_is_rated_from_the_phone(made):
     assert [c["id"] for c in client.get("/api/v1/today").json()["groups"][0]["items"]] == [1]
     assert 7 not in [c["id"] for c in client.get("/api/v1/new/picks").json()["items"]]
     assert client.get("/api/v1/listings/7").json()["vote"] == bad.json()["vote"]
-    assert 'id="l7"' in client.get("/today").text  # the page keeps it, for a second reason
+    assert 'id="l7"' not in client.get("/today").text
     # good replaces it and carries no reason; clearing leaves none
     good = client.put("/api/v1/listings/7/vote", json={"rating": "good", "reasons": ["style"]})
     assert good.json()["vote"] == {"rating": "good", "reasons": [], "word": "Good"}
@@ -427,10 +427,12 @@ def test_the_last_mail_is_rated_on_its_page(made):
     client, db, _ = made
     seed(db)
     page = client.get("/today").text
-    # the mail's cards only, each with its buttons, showing what is on record
-    assert page.count('<form class="rating"') == 3 and "Gull night version" not in page
+    # the mail's cards only, each with its buttons, showing what is on record; the one
+    # rated bad is put away, and its own page still shows the rating
+    assert page.count('<form class="rating"') == 2 and "Gull night version" not in page
     assert 'action="/listing/1/vote"' in page and 'value="good" aria-pressed="true"' in page
-    assert "Thumbs down: Not a character I collect, Too expensive" in page
+    assert 'id="l4"' not in page
+    assert "Thumbs down: Not a character I collect, Too expensive" in client.get("/listing/4").text
     assert '<form class="rating"' not in client.get("/new").text
     form = {"rating": "bad:style", "return": "/today"}
     went = client.post("/listing/7/vote", data=form, follow_redirects=False)
