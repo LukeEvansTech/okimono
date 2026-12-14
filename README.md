@@ -14,8 +14,8 @@ My statue and garage-kit collection, and a daily watch for new listings I might 
   cannot say, both are shown. `python -m okimono twins` links the picks already stored.
 - **Ratings**: every listing can be rated Good, or Bad with or without a reason. A listing rated Bad leaves New and Today. The email opens with a
   Rate these link to one page holding its listings, where each can be rated Good, Maybe or
-  Bad (a second press takes it off); the model reads the latest
-  ratings as examples when it judges new listings.
+  Bad (a second press takes it off). The model reads the latest Good and Bad ratings as
+  examples when it judges new listings; Maybe is not shown to it.
 - **A page per listing**: the shop's photos (up to 12, at up to 1600 pixels), with the scale,
   size, deposit and release date its description states.
 - **Likes**: the characters I collect per franchise and the ones I never want, edited in the app.

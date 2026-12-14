@@ -410,6 +410,7 @@ def test_a_listing_is_rated_from_the_phone(made):
     [
         (7, {"rating": "bad", "reasons": ["made up"]}, 422),
         (7, {"rating": "great"}, 422),
+        (7, {"rating": "maybe"}, 422),  # given on the mail's rating page only
         (5, {"rating": "good"}, 404),  # dropped: it has no page
         (6, {"rating": "good"}, 404),  # not judged yet
         (99, {"rating": "good"}, 404),

@@ -113,8 +113,8 @@ def rate_page(db: DB):
         if not done:
             return None
         views.settle(db, held)
-        # the version the page shows next: of whichever listing now holds the statue's rating
-        return done[0], votes.rev(db, views.rated_id(db, int(key)))
+        now = views.rated_id(db, int(key))  # a clear can hand the statue back to this listing
+        return done if now == held else (done[0], votes.rev(db, now))
 
     return items, rate
 
