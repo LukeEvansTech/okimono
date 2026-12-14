@@ -1,11 +1,6 @@
 {% import "fieldkit_mail.html" as m %}
-{% call m.frame(d, title, heading, summary, date, icon) %}
+{% call m.frame(d, title, heading, summary, date, icon, rate=rate) %}
   {% for n in notes %}{{ m.note(d, n, "warn") }}{% endfor %}
-  {% if rate %}
-  <tr>
-    <td style="padding:16px 20px 0"><a href="{{ rate }}" class="fk-btn" style="display:inline-block;padding:8px 16px;border-radius:6px;font-size:14px;font-weight:600;text-decoration:none;background:{{ d.light.accent }};color:{{ d.light.accent_ink }}">Rate these listings</a></td>
-  </tr>
-  {% endif %}
   {% for r in picks %}
     {% set places = [] %}
     {% if r.shops and r.shops | length > 1 %}

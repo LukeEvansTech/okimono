@@ -71,8 +71,8 @@ def put(
     """Set the rating through fieldkit's verdict store: what it replaced and the version it
     left, or None for no such listing. Bad may say why or not (a swipe on the phone does
     not); good carries no reason. With ``seen``, ``verdict.Stale`` when it changed since."""
-    if rating not in ("good", "bad"):
-        raise ValueError("A rating is good or bad.")
+    if rating not in verdict.values(maybe=True):
+        raise ValueError("A rating is good, maybe or bad.")
     if set(reasons) - set(REASONS):
         raise ValueError("That is not a reason Okimono knows.")
     kept = json.dumps([k for k in REASONS if k in reasons] if rating == "bad" else [])
@@ -86,7 +86,7 @@ def put(
         runs.now(),
         listing_id,
     )
-    done = verdict.put(db, "votes", listing_id, rating, seen, **STORE)
+    done = verdict.put(db, "votes", listing_id, rating, seen, maybe=True, **STORE)
     if done:
         # only while the rating is as that write left it, and a change of reasons is a
         # change: an Undo made before it is then stale
@@ -147,7 +147,7 @@ def for_prompt(db: DB) -> list[dict]:
     listing had when it was rated."""
     rows = db.all(
         "SELECT v.name, l.source, v.rating, v.reasons FROM votes v"
-        " JOIN listings l ON l.id = v.listing_id WHERE v.rating IS NOT NULL ORDER BY v.at DESC, v.listing_id DESC LIMIT ?",
+        " JOIN listings l ON l.id = v.listing_id WHERE v.rating IN ('good', 'bad') ORDER BY v.at DESC, v.listing_id DESC LIMIT ?",
         PROMPT_CAP,
     )
     return [

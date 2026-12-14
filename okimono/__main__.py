@@ -113,7 +113,17 @@ def resend(db: DB, s: config.Settings) -> int:
     subject = f"{m['subject']} (resent)"
     heading = f"{len(picks)} for you, {len(rest)} other new"
     choices = sweep.rate_links(db, s)
-    html, text, photos, _ = sweep.render(s, picks, rest, [], [], subject, heading, choices=choices)
+    html, text, photos, _ = sweep.render(
+        s,
+        picks,
+        rest,
+        [],
+        [],
+        subject,
+        heading,
+        choices=choices,
+        rate=sweep.rate_link(db, s, picks, rest),
+    )
     to, frm = c.mail_to, c.mail_from
     result = sweep.mail.send(
         c.smtp_host, c.smtp_port, frm, to, subject, html, text, photos, "Okimono"

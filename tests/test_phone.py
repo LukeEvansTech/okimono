@@ -410,6 +410,7 @@ def test_a_listing_is_rated_from_the_phone(made):
     [
         (7, {"rating": "bad", "reasons": ["made up"]}, 422),
         (7, {"rating": "great"}, 422),
+        (7, {"rating": "maybe"}, 422),  # given on the mail's rating page only
         (5, {"rating": "good"}, 404),  # dropped: it has no page
         (6, {"rating": "good"}, 404),  # not judged yet
         (99, {"rating": "good"}, 404),
@@ -527,6 +528,43 @@ def test_a_rating_pressed_in_the_mail_is_recorded_once_and_undone(made):
     assert good != bad
 
 
+def test_every_listing_a_mail_named_is_rated_on_one_page(made):
+    client, db, _ = made
+    seed(db)
+    link = sweep.rate_link(db, config.load(), [{"id": 7}], [{"id": 1}, {"id": 5}])
+    path = link[link.index("/rate?") :]
+    page = client.get(path).text
+    # in the mail's order; 5 is dropped, so it is said to be gone, not drawn
+    assert page.index('id="rate-0"') < page.index('id="rate-1"') and 'id="rate-2"' not in page
+    assert "1 item from this mail is no longer here" in page
+    k, sig = dict(re.findall(r'name="(k|sig)" value="([^"]*)"', page)).values()
+    js = {"accept": "application/json"}
+
+    def press(item, rating, seen, **headers):
+        form = {"k": k, "sig": sig, "item": item, "rating": rating, "seen": seen}
+        return client.post("/rate", data=form, headers=js | headers)
+
+    done = press(0, "maybe", 0)
+    assert done.status_code == 200 and votes.of(db, [7])[7]["rating"] == "maybe"
+    assert "maybe" not in [
+        r["rating"] for r in votes.for_prompt(db)
+    ]  # the judge reads good and bad
+    seen = done.json()["version"]
+    again = press(0, "maybe", seen)  # the same again takes it off
+    assert again.json()["rating"] == "" and votes.of(db, [7]) == {}
+    stale = press(0, "good", seen)  # from the page before that
+    assert stale.status_code == 409 and "changed elsewhere" in stale.json()["said"]
+    assert votes.of(db, [7]) == {}
+    assert press(0, "good", 0, **{"sec-fetch-site": "cross-site"}).status_code == 403
+    assert press(2, "good", 0).status_code == 404 and votes.of(db, [5]) == {}
+    assert votes.of(db, [7]) == {}
+    # without script the page comes back to the item
+    form = {"k": k, "sig": sig, "item": 1, "rating": "bad", "seen": 0}  # 1 is rated good
+    back = client.post("/rate", data=form, follow_redirects=False).headers["location"]
+    assert "said=changed" in back and back.endswith("#rate-1")
+    assert votes.of(db, [1])[1]["rating"] == "good"
+
+
 def test_the_phone_is_refused_a_rating_made_from_a_stale_version(made):
     client, db, _ = made
     seed(db)
@@ -596,6 +634,7 @@ def test_the_last_mail_is_resent_as_it_looks_now_writing_nothing(made, monkeypat
     # the statue two shops list has a line for each, and every card its Good and Bad
     assert "Open at Example Collectibles" in html and "Open at Sample Figures" in html
     assert html.count("/mail/rate?") == 4 and "Robot pilot" not in html  # 4 is rated bad
+    assert html.count("/rate?k=") == 1  # the one Rate these link
     assert "1 of 2 picks from several shops" in capsys.readouterr().out
     # with nothing mailed yet there is nothing to resend
     db.run("DELETE FROM kv WHERE key = ?", sweep.LAST_MAIL)
