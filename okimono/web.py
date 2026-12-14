@@ -371,7 +371,6 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         path=sweep.RATE_PAGE,
         items=items,
         rate=rate,
-        maybe=True,
         title="Rate these listings",
         context=lambda _r: base("new"),
     )
