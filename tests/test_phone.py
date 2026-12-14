@@ -4,6 +4,7 @@ phone app decodes copies of the same files. Every name, shop and price here is m
 import datetime as dt
 import json
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -469,6 +470,48 @@ def test_the_judge_reads_the_latest_ratings(made):
     # a shop's later rename does not put the rating on a name that was never rated
     db.run("UPDATE listings SET name = 'Grim Baron' WHERE id = 1")
     assert votes.for_prompt(db)[1]["name"] == "Captain Wren on deck"
+
+
+def test_a_rating_pressed_in_the_mail_is_recorded_once_and_undone(made):
+    client, db, _ = made
+    seed(db)
+    s = config.load()
+    good, bad = [url for _, url, _ in sweep.rate_links(db, s)(7)]
+    path = bad[bad.index("/mail/rate") :]
+    press = {"sec-fetch-mode": "navigate", "sec-fetch-dest": "document"}
+    # a fetch that is no press (a preview, a scanner) records nothing and offers the button
+    assert "Record it" in client.get(path).text and votes.of(db, [7]) == {}
+    # a link the app did not sign is refused
+    assert client.get(path.replace("listing=7", "listing=1"), headers=press).status_code == 400
+    done = client.get(path, headers=press).text
+    assert "Rated bad" in done and votes.of(db, [7])[7]["rating"] == "bad"
+    assert 'id="l7"' not in client.get("/today").text  # put away, as from the page
+    at = db.one("SELECT at FROM votes WHERE listing_id = 7")["at"]
+    db.run("UPDATE votes SET at = 'earlier' WHERE listing_id = 7")
+    client.get(path, headers=press)  # pressed again: nothing is written
+    assert db.one("SELECT at FROM votes WHERE listing_id = 7")["at"] == "earlier"
+    db.run("UPDATE votes SET at = ? WHERE listing_id = 7", at)
+    # Undo posts back what the page holds, and the listing is unrated and listed again
+    form = dict(re.findall(r'name="(\w+)" value="([^"]*)"', done)) | {"undo": "1"}
+    assert "Rating removed" in client.post("/mail/rate", data=form).text
+    assert votes.of(db, [7]) == {} and 'id="l7"' in client.get("/today").text
+    # Good over a bad with reasons, then Undo: the bad and its reasons are back
+    good4 = [url for _, url, _ in sweep.rate_links(db, s)(4)][0]
+    done = client.get(good4[good4.index("/mail/rate") :], headers=press).text
+    assert votes.of(db, [4])[4]["rating"] == "good"
+    form = dict(re.findall(r'name="(\w+)" value="([^"]*)"', done)) | {"undo": "1"}
+    # an Undo after the rating changed elsewhere changes nothing
+    votes.put(db, 4, "bad", ["style"])
+    assert "Left as it is" in client.post("/mail/rate", data=form).text
+    assert votes.of(db, [4])[4]["reasons"] == ["style"]
+    votes.put(db, 4, "good")
+    db.run("UPDATE votes SET at = ? WHERE listing_id = 4", form["left"].split(" ", 2)[2])
+    assert "Rating put back" in client.post("/mail/rate", data=form).text
+    assert votes.of(db, [4])[4]["word"] == "Bad: Not a character I collect, Too expensive"
+    # a listing with no page is a 404
+    gone = sweep.rate_links(db, s)(5)[0][1]
+    assert client.get(gone[gone.index("/mail/rate") :], headers=press).status_code == 404
+    assert good != bad
 
 
 def test_the_last_mail_is_whole_however_old_its_listings(made, monkeypatch):

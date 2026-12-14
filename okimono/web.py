@@ -33,6 +33,50 @@ TABS = [
 ]
 
 
+def mail_rate(db: DB):
+    """``act`` and ``undo`` for ``pages.mail_action``: a Good or Bad pressed in the mail, set
+    through the write the phone's rating uses. ``act`` also answers what it replaced and the
+    rating it left, so Undo puts that back, and only while the rating is as the press left it."""
+    # shortcut: Undo puts back the holder's rating and reasons only: not a twin's rating the
+    # press cleared, nor the name it was rated under, and "as the press left it" is to the
+    # second. Give votes a revision and keep the whole row if an Undo ever loses something.
+
+    def now(held: int) -> tuple[str, str, str]:
+        """The rating, its reasons, and both with when it was set: what a press left."""
+        v = db.one("SELECT rating, reasons, at FROM votes WHERE listing_id = ?", held)
+        if not v:
+            return "", "", ""
+        why = ",".join(json.loads(v["reasons"]))
+        return v["rating"], why, f"{v['rating']} {why} {v['at']}"
+
+    def settle(fields: dict[str, str], back: bool) -> tuple:
+        asked, rating = fields.get("listing", ""), fields.get("rating", "")
+        if not asked.isdecimal() or rating not in ("good", "bad"):
+            raise HTTPException(400)
+        if not votes.shown(db, int(asked)):
+            raise HTTPException(404)
+        name = db.one("SELECT name FROM listings WHERE id = ?", int(asked))["name"]
+        there = f"/listing/{asked}"
+        if not back:
+            held = views.rated_id(db, int(asked))
+            was, why, _ = now(held)
+            if was != rating:  # pressed again it changes nothing, and a bad keeps its reasons
+                votes.put(db, held, rating)
+                views.settle(db, held)
+            kept = {"held": held, "was": was, "why": why, "left": now(held)[2]}
+            return f"Rated {rating}", f"{name} is rated {rating}.", there, kept
+        held = int(fields["held"]) if fields.get("held", "").isdecimal() else 0
+        if not now(held)[2] or now(held)[2] != fields.get("left"):
+            return "Left as it is", f"{name} has changed since, so nothing was changed.", there
+        if not fields.get("was"):
+            votes.clear(db, held)
+            return "Rating removed", f"{name} is unrated again.", there
+        votes.put(db, held, fields["was"], [k for k in fields.get("why", "").split(",") if k])
+        return "Rating put back", f"{name} is rated {fields['was']} again.", there
+
+    return (lambda fields: settle(fields, False)), (lambda fields: settle(fields, True))
+
+
 def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = False) -> FastAPI:
     db = opened or open_db(s.common.db_path)
     app = FastAPI(
@@ -274,6 +318,9 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         if not m:
             raise pages.not_found("No email on record", "Open Runs", "/runs")
         return HTMLResponse(m["html"])
+
+    act, undo = mail_rate(db)
+    pages.mail_action(app, tpl, db=db, path=sweep.MAIL_RATE, act=act, undo=undo)
 
     @app.post("/import")
     async def import_data(kind: str = Form(...), file: UploadFile | None = None):

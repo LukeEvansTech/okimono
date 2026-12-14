@@ -22,10 +22,11 @@
           </tr>
           {% endfor %}
         </table>
+        <div>{{ m.choice_links(d, choices(r.id)) }}</div>
       </td>
     </tr>
     {% else %}
-    {{ m.item(d, r.name, link('/listing/' ~ r.id), src(r.photo), r.price, r.source, "Open listing", r.reason, "ok", true) }}
+    {{ m.item(d, r.name, link('/listing/' ~ r.id), src(r.photo), r.price, r.source, "Open listing", r.reason, "ok", true, choices=choices(r.id)) }}
     {% endif %}
   {% endfor %}
   {% if rest %}
@@ -42,6 +43,7 @@
               <div style="font-size:14px;line-height:1.3;margin-top:6px;font-weight:600">{{ r.name }}</div>
             </a>
             {% for x in r.shops or [r] %}<div class="fk-muted" style="font-size:13px;color:{{ d.light.muted }}">{{ [x.source, x.price] | select | join(' · ') }}</div>{% endfor %}
+            <div>{{ m.choice_links(d, choices(r.id)) }}</div>
           </td>
           {% endfor %}
         </tr>

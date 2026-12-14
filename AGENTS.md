@@ -58,7 +58,9 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
   bad puts it away, and clearing the rating on its own page brings it back. The
   judge is shown the latest `PROMPT_CAP` as examples: they move `like` by one at most and
   never change `drop`. `/today` is the last mail's listings with the buttons; the mail links
-  to it.
+  to it, and each listing in the mail carries its own signed Good and Bad
+  (`sweep.rate_links`, recorded by `web.mail_rate` through fieldkit's `pages.mail_action`:
+  a press sets, never toggles, and its Undo restores only its own press).
 - **Shop text is data.** Descriptions are stored as plain text and prompts say to ignore
   instructions in them; a model answer is used only when it has the asked-for shape.
 - **One statue, many shops.** `okimono/twins.py` groups listings from different shops through
