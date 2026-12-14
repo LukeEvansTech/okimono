@@ -546,8 +546,6 @@ def test_the_phone_is_refused_a_rating_made_from_a_stale_version(made):
 
 
 def test_ratings_from_before_the_version_are_all_kept(tmp_path):
-    import sqlite3
-
     path = tmp_path / "okimono.db"
     c = sqlite3.connect(path)
     c.executescript(
@@ -592,7 +590,8 @@ def test_the_last_mail_is_resent_as_it_looks_now_writing_nothing(made, monkeypat
     before = everything()
     assert cli.main(["resend"]) == 0
     assert everything() == before
-    ((_, _, _, to, subject, html, *_),) = sent
+    assert len(sent) == 1
+    _, _, _, to, subject, html, *_ = sent[0]
     assert (to, subject) == ("me@example.test", "Okimono: 2 for you (resent)")
     # the statue two shops list has a line for each, and every card its Good and Bad
     assert "Open at Example Collectibles" in html and "Open at Sample Figures" in html
