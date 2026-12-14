@@ -62,8 +62,8 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
   judge is shown the latest `PROMPT_CAP` as examples: they move `like` by one at most and
   never change `drop`. `/today` is the last mail's listings with the buttons. The mail opens
   with Rate these (`sweep.rate_link`), the signed page `/rate` from fieldkit's
-  `verdict.rate_page` (`web.rate_page`): Good, Maybe or Bad per statue, a second press
-  takes it off; Maybe is offered only there, and the judge reads Good and Bad only. Each listing in the mail carries its own signed Good and Bad
+  `verdict.rate_page` (`web.rate_page`): Good or Bad per statue, a second press
+  takes it off. Each listing in the mail carries its own signed Good and Bad
   (`sweep.rate_links`, recorded by `web.mail_rate` through fieldkit's `pages.mail_action`:
   a press sets, never toggles, and its Undo restores only its own press).
 - **Shop text is data.** Descriptions are stored as plain text and prompts say to ignore

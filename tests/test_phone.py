@@ -410,7 +410,6 @@ def test_a_listing_is_rated_from_the_phone(made):
     [
         (7, {"rating": "bad", "reasons": ["made up"]}, 422),
         (7, {"rating": "great"}, 422),
-        (7, {"rating": "maybe"}, 422),  # given on the mail's rating page only
         (5, {"rating": "good"}, 404),  # dropped: it has no page
         (6, {"rating": "good"}, 404),  # not judged yet
         (99, {"rating": "good"}, 404),
@@ -537,6 +536,7 @@ def test_every_listing_a_mail_named_is_rated_on_one_page(made):
     # in the mail's order; 5 is dropped, so it is said to be gone, not drawn
     assert page.index('id="rate-0"') < page.index('id="rate-1"') and 'id="rate-2"' not in page
     assert "1 item from this mail is no longer here" in page
+    assert 'value="good"' in page and 'value="maybe"' not in page  # Good and Bad only
     k, sig = dict(re.findall(r'name="(k|sig)" value="([^"]*)"', page)).values()
     js = {"accept": "application/json"}
 
@@ -544,13 +544,10 @@ def test_every_listing_a_mail_named_is_rated_on_one_page(made):
         form = {"k": k, "sig": sig, "item": item, "rating": rating, "seen": seen}
         return client.post("/rate", data=form, headers=js | headers)
 
-    done = press(0, "maybe", 0)
-    assert done.status_code == 200 and votes.of(db, [7])[7]["rating"] == "maybe"
-    assert "maybe" not in [
-        r["rating"] for r in votes.for_prompt(db)
-    ]  # the judge reads good and bad
+    done = press(0, "good", 0)
+    assert done.status_code == 200 and votes.of(db, [7])[7]["rating"] == "good"
     seen = done.json()["version"]
-    again = press(0, "maybe", seen)  # the same again takes it off
+    again = press(0, "good", seen)  # the same again takes it off
     assert again.json()["rating"] == "" and votes.of(db, [7]) == {}
     stale = press(0, "good", seen)  # from the page before that
     assert stale.status_code == 409 and "changed elsewhere" in stale.json()["said"]

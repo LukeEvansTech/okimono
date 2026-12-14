@@ -9,7 +9,7 @@ from pathlib import Path
 from fieldkit import llm_cache, runs, seen
 from fieldkit.db import DB, add_column
 
-# Luke's own rating of a listing, 'good', 'maybe' or 'bad' (NULL once cleared); reasons is a JSON list
+# Luke's own rating of a listing, 'good' or 'bad' (NULL once cleared); reasons is a JSON list
 # of votes.REASONS keys, empty unless bad. Kept by the listing shown when it was rated. rev
 # counts its changes (fieldkit.verdict), a new row starting from the clock.
 VOTES = """

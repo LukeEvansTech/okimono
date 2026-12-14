@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any, Callable, Literal
+from typing import Any, Callable
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -36,7 +36,7 @@ class LikesForm(BaseModel):
 
 
 class VoteForm(BaseModel):
-    rating: Literal["good", "bad"]  # Maybe is given on the mail's rating page only
+    rating: str
     reasons: list[str] = []
     # the version the phone read, when it sends one: a rating changed since is then refused
     version: int | None = None
