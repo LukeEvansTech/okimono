@@ -92,8 +92,10 @@ def put(
         # change: an Undo made before it is then stale
         db.run(
             "UPDATE votes SET rev = rev + (reasons != ?), reasons = ?,"
+            " at = CASE WHEN reasons != ? THEN datetime('now') ELSE at END,"
             " name = COALESCE((SELECT name FROM listings WHERE id = votes.listing_id), name)"
             " WHERE listing_id = ? AND rev = ?",
+            kept,
             kept,
             kept,
             listing_id,
