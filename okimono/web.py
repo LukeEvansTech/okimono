@@ -57,15 +57,15 @@ def mail_rate(db: DB):
                 views.settle(db, held)
             kept = {"held": held, "was": had["rating"], "why": ",".join(had["reasons"])}
             return f"Rated {rating}", f"{name} is rated {rating}.", there, kept | {"version": left}
-        held, seen = fields.get("held", ""), fields.get("version", "")
+        key, seen = fields.get("held", ""), fields.get("version", "")
         try:
-            if not held.isdecimal() or not seen.isdecimal():
+            if not key.isdecimal() or not seen.isdecimal():
                 raise verdict.Stale(0)
             if fields.get("was"):
                 why = [k for k in fields.get("why", "").split(",") if k]
-                votes.put(db, int(held), fields["was"], why, seen=int(seen))
+                votes.put(db, int(key), fields["was"], why, seen=int(seen))
             else:
-                votes.clear(db, int(held), seen=int(seen))
+                votes.clear(db, int(key), seen=int(seen))
         except verdict.Stale:
             return "Left as it is", f"{name} has changed since, so nothing was changed.", there
         if not fields.get("was"):
