@@ -178,6 +178,28 @@ def test_a_crashed_sweep_says_so_at_once_unless_told_not_to(env, monkeypatch):
     assert "fieldkit_run_last_failure_timestamp_seconds " in body
 
 
+def test_a_sweep_that_read_no_shop_says_so_once_until_one_works(env, monkeypatch):
+    s, db, state, alerts, client = setup(env, monkeypatch)
+    shop = state["shop"]
+    failed = "Problem: the sweep failed"
+
+    def swept(read, **how):
+        state["shop"] = shop if read else None
+        run = sweep.run(db, s, **how)
+        status = db.one("SELECT status FROM runs WHERE id = ?", run)["status"]
+        return status, [a[1] for a in alerts]
+
+    assert swept(True) == ("success", [])
+    assert swept(False, notify_on=False) == ("failed", [])  # told to be quiet
+    assert swept(False) == ("failed", [failed])
+    assert alerts[0][2].startswith("Reason: TimeoutError. ")  # the shop's error, by its type
+    assert alerts[0][3] == "https://okimono.example.test/runs"
+    assert swept(False) == ("failed", [failed])  # already told
+    assert swept(True, notify_on=False) == ("success", [failed])  # a quiet one counts as working
+    assert swept(False) == ("failed", [failed, failed])
+    assert [n["title"] for n in alert_rows(client)] == [failed, failed]
+
+
 def test_a_sweep_outside_the_web_process_keeps_its_alert_once(env, monkeypatch):
     s, db, state, alerts, client = setup(env, monkeypatch)
     apple = apple_answers(monkeypatch)
