@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from fieldkit import runs
+from fieldkit import runs, verdict
 from okimono import collection, config, judge, phone, profile, sweep, views, votes
 from okimono.db import open_db
 from okimono.web import create_app
@@ -476,11 +476,11 @@ def test_the_judge_reads_the_latest_ratings(made):
     assert judge._rated([]) == ""  # pylint: disable=protected-access
 
 
-def test_a_rating_pressed_in_the_mail_is_recorded_once_and_undone(made):
+def test_a_rating_pressed_in_an_older_mail_is_recorded_once_and_undone(made):
     client, db, _ = made
     seed(db)
     s = config.load()
-    good, bad = [url for _, url, _ in sweep.rate_links(db, s)(7)]
+    good, bad = [url for _, url, _ in verdict.mail(db, s.common, sweep.MAIL_RATE, listing=7)]
     path = bad[bad.index("/mail/rate") :]
     press = {"sec-fetch-mode": "navigate", "sec-fetch-dest": "document"}
     # a fetch that is no press (a preview, a scanner) records nothing and offers the button
@@ -500,7 +500,7 @@ def test_a_rating_pressed_in_the_mail_is_recorded_once_and_undone(made):
     assert "Rating removed" in client.post("/mail/rate", data=form).text
     assert votes.of(db, [7]) == {} and 'id="l7"' in client.get("/today").text
     # Good over a bad with reasons, then Undo: the bad and its reasons are back
-    good4 = [url for _, url, _ in sweep.rate_links(db, s)(4)][0]
+    good4 = [url for _, url, _ in verdict.mail(db, s.common, sweep.MAIL_RATE, listing=4)][0]
     done = client.get(good4[good4.index("/mail/rate") :], headers=press).text
     assert votes.of(db, [4])[4]["rating"] == "good"
     form = dict(re.findall(r'name="(\w+)" value="([^"]*)"', done)) | {"undo": "1"}
@@ -522,7 +522,7 @@ def test_a_rating_pressed_in_the_mail_is_recorded_once_and_undone(made):
     # the same Undo sent twice does nothing the second time
     assert "Left as it is" in client.post("/mail/rate", data=form).text
     # a listing with no page is a 404
-    gone = sweep.rate_links(db, s)(5)[0][1]
+    gone = verdict.mail(db, s.common, sweep.MAIL_RATE, listing=5)[0][1]
     assert client.get(gone[gone.index("/mail/rate") :], headers=press).status_code == 404
     assert good != bad
 
@@ -530,7 +530,7 @@ def test_a_rating_pressed_in_the_mail_is_recorded_once_and_undone(made):
 def test_every_listing_a_mail_named_is_rated_on_one_page(made):
     client, db, _ = made
     seed(db)
-    link = sweep.rate_link(db, config.load(), [{"id": 7}], [{"id": 1}, {"id": 5}])["rate"]
+    link = sweep.rate_link(db, config.load(), [{"id": 7}], [{"id": 1}, {"id": 5}])
     path = link[link.index("/rate?") :]
     page = client.get(path).text
     # in the mail's order; 5 is dropped, so it is said to be gone, not drawn
@@ -540,7 +540,7 @@ def test_every_listing_a_mail_named_is_rated_on_one_page(made):
     k, sig = dict(re.findall(r'name="(k|sig)" value="([^"]*)"', page)).values()
     # the app link hands an iPhone on to the app, which reads the same list through the API
     iphone = {"user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)"}
-    handed = client.get(path + "&app=1", headers=iphone, follow_redirects=False)
+    handed = client.get(path, headers=iphone, follow_redirects=False)
     assert handed.headers["location"].startswith("okimono://rate?k=")
     listed = client.get("/api/v1/rate", params={"k": k, "sig": sig}).json()
     assert [i["item"] for i in listed["items"]] == [0, 1] and listed["listed"] == 3
@@ -617,7 +617,9 @@ def test_the_last_mail_is_resent_as_it_looks_now_writing_nothing(made, monkeypat
     monkeypatch.setenv("OKIMONO_MAIL_FROM", "noreply@example.test")
     monkeypatch.setenv("OKIMONO_MAIL_TO", "me@example.test")
     db.put(sweep.LAST_MAIL, db.get(sweep.LAST_MAIL, {}) | {"subject": "Okimono: 2 for you"})
-    sweep.rate_links(db, config.load())(1)  # the signing key, there since the first mail
+    sweep.rate_link(
+        db, config.load(), [{"id": 1}], []
+    )  # the signing key, there since the first mail
     sent = []
     monkeypatch.setattr(sweep.mail, "send", lambda *a: sent.append(a) or "sent")
     monkeypatch.setattr(sweep.notify, "send", lambda *a, **k: pytest.fail("no alert"))
@@ -634,10 +636,10 @@ def test_the_last_mail_is_resent_as_it_looks_now_writing_nothing(made, monkeypat
     assert len(sent) == 1
     _, _, _, to, subject, html, *_ = sent[0]
     assert (to, subject) == ("me@example.test", "Okimono: 2 for you (resent)")
-    # the statue two shops list has a line for each, and every card its Good and Bad
+    # the statue two shops list has a line for each
     assert "Open at Example Collectibles" in html and "Open at Sample Figures" in html
-    assert html.count("/mail/rate?") == 4 and "Robot pilot" not in html  # 4 is rated bad
-    assert html.count("/rate?k=") == 2 and "Rate in the app" in html  # the page, and the app
+    assert "Robot pilot" not in html and "/mail/rate" not in html  # 4 is rated bad
+    assert html.count("/rate?k=") == 1 and "Open in Okimono" in html  # the one button
     assert "1 of 2 picks from several shops" in capsys.readouterr().out
     # with nothing mailed yet there is nothing to resend
     db.run("DELETE FROM kv WHERE key = ?", sweep.LAST_MAIL)

@@ -340,25 +340,17 @@ def notes_for(sorted_: dict) -> list[str]:
     return out + sorted_.get("notes", [])
 
 
-# Where a Good or Bad pressed in the mail is recorded.
+# Where a Good or Bad pressed in a mail sent before 2026-12-15 is recorded. No new mail links
+# to it; it goes after 2027-01-15.
 MAIL_RATE = "/mail/rate"
 # The page rating every listing one mail named.
 RATE_PAGE = "/rate"
 
 
-def rate_links(db: DB, s: Settings):
-    """The Good and Bad links under a listing in the mail, each signed by the app."""
-    return lambda listing_id: verdict.mail(db, s.common, MAIL_RATE, listing=listing_id)
-
-
-def rate_link(db: DB, s: Settings, picks: list, rest: list) -> dict[str, str]:
-    """The mail's "Rate these" and "Rate in the app" links (``render``'s ``rate`` and
-    ``rate_app``): its listings in the mail's order, picks first."""
-    keys = [r["id"] for r in picks + rest]
-    return {
-        "rate": verdict.rate_link(db, s.common, RATE_PAGE, keys),
-        "rate_app": verdict.rate_app_link(db, s.common, RATE_PAGE, keys),
-    }
+def rate_link(db: DB, s: Settings, picks: list, rest: list) -> str:
+    """The address rating the mail's listings, in its order, picks first: the Rate screen on
+    an iPhone, the page elsewhere. "" when there are none."""
+    return verdict.rate_app_link(db, s.common, RATE_PAGE, [r["id"] for r in picks + rest])
 
 
 def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -370,12 +362,10 @@ def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     subject: str,
     heading: str,
     summary: str = "",
-    choices=lambda _id: [],
     rate: str = "",
-    rate_app: str = "",
 ):
-    """(html, text, photos) for the mail and for its copy on the web. ``choices`` gives the
-    links to press under a listing (``rate_links``)."""
+    """(html, text, photos) for the mail and for its copy on the web. ``rate`` (``rate_link``)
+    is where its "Open in Okimono" button goes; without one it goes to New."""
     c = s.common
     photos = mail.Photos(domain=c.name, limit=MAX_PICKS + MAX_REST + 1)
     photos.add("icon", design.icon_jpeg("okimono"))
@@ -399,22 +389,20 @@ def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
             else (c.link("/new"), "Open Okimono")
         ),
     }
-    ctx["rate"], ctx["rate_app"] = rate, rate_app
+    ctx["open"] = rate or mail.open_link(c, "/new", "new")
     ctx["link"] = c.link
-    ctx["choices"] = choices
     tpl = ENV.get_template("mail.html")
     html = tpl.render(src=photos.src, icon=photos.src("icon"), **ctx)
     web = tpl.render(
         src=lambda k: f"/img/{k}" if k else "", icon="/design/icons/okimono.svg", **ctx
     )
     text = "\n".join(
-        [subject, ""]
+        [subject, "", f"Open in Okimono: {ctx['open']}", ""]
         + [
             f"{r['name']}  {m['price']}  {c.link('/listing/' + str(m['id']))}"
             for r in picks + rest
             for m in r.get("shops", [r])
         ]
-        + (["", f"Rate these listings: {ctx['rate']}"] if ctx["rate"] else [])
         + [""]
         + notes
         + cover
@@ -449,8 +437,7 @@ def deliver(db: DB, s: Settings, run_id: int, sorted_: dict, send: bool) -> str:
         notes_for(sorted_),
         subject,
         f"{len(picks)} for you, {len(rest)} other new",
-        choices=rate_links(db, s),
-        **rate_link(db, s, picks, rest),
+        rate=rate_link(db, s, picks, rest),
     )
     owned = list(dict.fromkeys(m["id"] for r in picks + rest for m in r["shops"]))
     saved = {"subject": subject, "html": web, "ids": owned}
