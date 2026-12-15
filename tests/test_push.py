@@ -200,6 +200,18 @@ def test_a_sweep_that_read_no_shop_says_so_once_until_one_works(env, monkeypatch
     assert [n["title"] for n in alert_rows(client)] == [failed, failed]
 
 
+def test_a_crash_is_told_even_when_the_run_cannot_be_recorded(env, monkeypatch):
+    s, db, _, alerts, _ = setup(env, monkeypatch)
+
+    def full(*_a, **_k):
+        raise OSError("no space left")
+
+    monkeypatch.setattr(sweep.runs, "finish", full)
+    with pytest.raises(OSError):
+        sweep.run(db, s)
+    assert [a[1] for a in alerts] == ["Problem: the sweep crashed"]
+
+
 def test_a_sweep_outside_the_web_process_keeps_its_alert_once(env, monkeypatch):
     s, db, state, alerts, client = setup(env, monkeypatch)
     apple = apple_answers(monkeypatch)

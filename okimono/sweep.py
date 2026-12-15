@@ -793,9 +793,10 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
         runs.finish(db, run_id, alerts=result, common=s.common if notify_on else None, noun="sweep")
     except Exception as e:  # pylint: disable=broad-exception-caught
         log.exception("sweep crashed")
-        runs.finish(db, run_id, status="failed", error=type(e).__name__, noun="sweep")
         if notify_on:
-            # Says why at once; the cluster's alert on the age of the last success is the net
-            # under it. The error's name only: its message may quote a shop.
+            # Says why at once, before a write that may fail too (a full disk); the cluster's
+            # alert on the age of the last success is the net under it. The error's name only:
+            # its message may quote a shop.
             notify.crashed(db, s.common, e)
+        runs.finish(db, run_id, status="failed", error=type(e).__name__, noun="sweep")
     return run_id
