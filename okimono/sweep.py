@@ -789,10 +789,11 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
                 # What was mailed, hidden or already known is done with; what is held is not.
                 seen.commit(db, name, [k for k in keys if k not in held.get(name, set())])
         log.info("sweep %s: %s, model calls %s", run_id, result, model.usage.calls)
-        runs.finish(db, run_id, alerts=result)
+        # A sweep that read no shop says so, once until one works; a quiet run says nothing.
+        runs.finish(db, run_id, alerts=result, common=s.common if notify_on else None, noun="sweep")
     except Exception as e:  # pylint: disable=broad-exception-caught
         log.exception("sweep crashed")
-        runs.finish(db, run_id, status="failed", error=type(e).__name__)
+        runs.finish(db, run_id, status="failed", error=type(e).__name__, noun="sweep")
         if notify_on:
             # Says why at once; the cluster's alert on the age of the last success is the net
             # under it. The error's name only: its message may quote a shop.

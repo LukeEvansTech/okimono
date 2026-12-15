@@ -44,7 +44,8 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
   source that stays blocked is recorded as failed and shown in coverage.
 - **Every scheduled pipeline has two alerts.** The cluster alerts on the age of its last success,
   not on errors or liveness. The app itself sends `Problem: the sweep crashed` when a sweep
-  raises, which says why at once; the cluster's alert is the net under it.
+  raises and a quiet `Problem: the sweep failed` when every shop failed, once until a sweep
+  works. Both say why at once; the cluster's alert is the net under them.
 - **Nothing unjudged is shown.** A listing has a page, a place on New and a place in the mail
   only once the model has answered and did not drop it. A listing the model did not answer for
   is not marked seen; a keyword hit hides a listing before any model call.
