@@ -1,12 +1,12 @@
 {% import "fieldkit_mail.html" as m %}
-{% call m.frame(d, title, heading, summary, date, icon, rate=rate, rate_app=rate_app) %}
+{% call m.frame(d, title, heading, summary, date, icon, open=open) %}
   {% for n in notes %}{{ m.note(d, n, "warn") }}{% endfor %}
   {% for r in picks %}
     {% set places = [] %}
     {% if r.shops and r.shops | length > 1 %}
       {% for x in r.shops %}{% set _ = places.append((x.source, x.price or "No price shown", x.url)) %}{% endfor %}
     {% endif %}
-    {{ m.item(d, r.name, link('/listing/' ~ r.id), src(r.photo), r.price, "" if places else r.source, "Open listing", r.reason, "ok", true, choices=choices(r.id), places=places) }}
+    {{ m.item(d, r.name, link('/listing/' ~ r.id), src(r.photo), r.price, "" if places else r.source, "Open listing", r.reason, "ok", true, places=places) }}
   {% endfor %}
   {% if rest %}
   {{ m.section(d, "Everything else new") }}
@@ -14,7 +14,7 @@
   {% for r in rest %}
     {% set lines = [] %}
     {% for x in r.shops or [r] %}{% set _ = lines.append([x.source, x.price] | select | join(' · ')) %}{% endfor %}
-    {% set _ = items.append({"name": r.name, "url": link('/listing/' ~ r.id), "photo": src(r.photo), "facts": lines, "choices": choices(r.id)}) %}
+    {% set _ = items.append({"name": r.name, "url": link('/listing/' ~ r.id), "photo": src(r.photo), "facts": lines}) %}
   {% endfor %}
   {{ m.grid(d, items) }}
   {% endif %}

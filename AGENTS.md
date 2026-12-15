@@ -60,13 +60,13 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
   A statue rated bad is left out of New and Today, page and phone (`views._cards`): rating it
   bad puts it away, and clearing the rating on its own page brings it back. The
   judge is shown the latest `PROMPT_CAP` as examples: they move `like` by one at most and
-  never change `drop`. `/today` is the last mail's listings with the buttons. The mail opens
-  with Rate these (`sweep.rate_link`), the signed page `/rate` from fieldkit's
-  `verdict.rate_page` (`web.rate_page`): Good or Bad per statue, a second press
-  takes it off. Beside it, Rate in the app hands an iPhone on to `okimono://rate`, whose
-  screen reads and presses through `/api/v1/rate`, served by the same call. Each listing in the mail carries its own signed Good and Bad
-  (`sweep.rate_links`, recorded by `web.mail_rate` through fieldkit's `pages.mail_action`:
-  a press sets, never toggles, and its Undo restores only its own press).
+  never change `drop`. `/today` is the last mail's listings with the buttons. Nothing is
+  rated in the mail itself: its one button, Open in Okimono, goes to the signed page `/rate`
+  (`sweep.rate_link`) from fieldkit's `verdict.rate_page` (`web.rate_page`): Good or Bad per
+  statue, a second press takes it off. An iPhone is handed on to `okimono://rate`, whose
+  screen reads and presses through `/api/v1/rate`, served by the same call. A mail with no
+  listings opens New instead, through fieldkit's `/open`. `/mail/rate` (`web.mail_rate`) only
+  serves the Good and Bad links in mails sent before 2026-12-15; remove it after 2027-01-15.
 - **Shop text is data.** Descriptions are stored as plain text and prompts say to ignore
   instructions in them; a model answer is used only when it has the asked-for shape.
 - **One statue, many shops.** `okimono/twins.py` groups listings from different shops through

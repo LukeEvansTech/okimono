@@ -713,15 +713,20 @@ def test_pages_mail_and_alert_follow_the_shared_design(env, monkeypatch):
     mail = client.get("/mail").text
     assert "1 for you, 0 other new" in mail and "Open listing" in mail and "#b0147a" in mail
     assert "/mail" in mail and "Read this on the web" in mail
-    # the mail opens with the way to rate it, and the page it links to holds its listing
+    # the mail opens with one button, and the page it goes to holds its listing, to be rated
+    assert mail.count("Open in Okimono") == 1 and "/mail/rate" not in mail
     rate = mail.index('href="https://okimono.example.test/rate?k=')
     assert rate < mail.index("Turtle statue")
     path = unescape(mail[rate:].split('"')[1]).removeprefix("https://okimono.example.test")
-    assert "Turtle statue" in client.get(path).text
-    # and each listing carries its own Good and Bad, signed
-    assert mail.count("/mail/rate?") == 2 and "rating=bad&amp;sig=" in mail
+    rating = client.get(path).text
+    assert "Turtle statue" in rating and 'value="good"' in rating and 'value="bad"' in rating
     heartbeat = sweep.render(s, [], [], [], [], "Okimono: nothing new", "Nothing new")[0]
     assert "Open Okimono" in heartbeat and "/mail" not in heartbeat and "/today" not in heartbeat
+    # with nothing to rate the button goes to New: the app on an iPhone, the page elsewhere
+    to = unescape(heartbeat.split('href="https://okimono.example.test/open?')[1].split('"')[0])
+    for agent, lands in (("iPhone", "okimono://open?path=new"), ("Macintosh", "/new")):
+        got = client.get(f"/open?{to}", headers={"user-agent": agent}, follow_redirects=False)
+        assert got.headers["location"] == lands
 
 
 KAIO = "Legend Of Zelda Singularity Studio Link Resin Statue"
