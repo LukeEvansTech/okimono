@@ -107,6 +107,8 @@ def migrate(c: sqlite3.Connection) -> None:
     # The id of the first listing of the statue this one shares with another shop; NULL when
     # alone. A head has NULL and is named by the others.
     add_column(c, "listings", "twin_of", "INTEGER")
+    # When the phone first showed the listing on New (UTC); NULL until it has.
+    add_column(c, "listings", "seen", "TEXT")
     # A hex difference hash of the stored photo; NULL until computed, '' for no usable photo.
     add_column(c, "listings", "photo_hash", "TEXT")
     # A group made before the links were recorded: each member's pair with its head is kept,
