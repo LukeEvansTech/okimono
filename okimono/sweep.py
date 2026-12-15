@@ -67,7 +67,7 @@ def _edge(col: list[int]) -> int | None:
     """Where the picture starts after a white bar at the start of ``col``: the first column
     mostly not white, reached within a few pixels of the bar's end (JPEG blur), or None. A
     studio background fades into the figure over many pixels and gives None."""
-    i = next((i for i, v in enumerate(col) if v < 245), len(col))
+    i = next((i for i, v in enumerate(col) if v < 252), len(col))
     if i < 0.03 * len(col):  # a real white run first, not a blur
         return None
     return next((j for j in range(i, min(i + 9, len(col))) if col[j] <= 51), None)
