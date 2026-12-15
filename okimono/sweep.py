@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import io
 import json
 import logging
 from pathlib import Path
@@ -20,6 +21,7 @@ from fieldkit import collect, design, images, mail, notify, runs, seen, verdict
 from fieldkit.db import DB
 from fieldkit.llm import LLM
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from PIL import Image, ImageChops
 
 from . import judge, profile, sources, twins, votes
 from .config import Settings
@@ -54,6 +56,67 @@ def full(raw: bytes, img_dir: Path) -> str:
     if (img_dir / old).exists():
         return old  # a gallery already holding it must not gain a second copy
     return images.store(raw, img_dir, 1600)
+
+
+def _profile(white: Image.Image, n: int) -> list[int]:
+    """How white each of the ``n`` columns is, 0 to 255."""
+    return list(white.resize((n, 1), Image.Resampling.BOX).get_flattened_data())
+
+
+def _edge(col: list[int]) -> int | None:
+    """Where the picture starts after a white bar at the start of ``col``: the first column
+    mostly not white, reached within a few pixels of the bar's end (JPEG blur), or None. A
+    studio background fades into the figure over many pixels and gives None."""
+    i = next((i for i, v in enumerate(col) if v < 253), len(col))
+    if i < 0.03 * len(col):  # a real white run first, not a blur
+        return None
+    return next((j for j in range(i, min(i + 9, len(col))) if col[j] <= 51), None)
+
+
+def _bars(col: list[int], n: int) -> tuple[int, int] | None:
+    """The widths of two equal white bars at the start and end of ``n`` columns, or None."""
+    a, b = _edge(col), _edge(col[::-1])
+    if a is None or b is None or min(a, b) < 0.03 * n or abs(a - b) > 0.02 * n or a + b >= n:
+        return None
+    return a, b
+
+
+def unbar(name: str, img_dir: Path) -> str:
+    """The stored photo's name, or that of a new copy without the solid white bars some shops
+    pad a portrait or landscape picture with. Side bars are cut; top and bottom bars are cut
+    too, unless the rest is wider than tall: the phone crops to 4:5, so they are painted black.
+    The copy keeps the size of the original. Any file that cannot be read keeps its name."""
+    try:
+        img = Image.open(img_dir / name).convert("RGB")
+        w, h = img.size
+        r, g, b = img.split()
+        white = ImageChops.darker(ImageChops.darker(r, g), b).point(
+            lambda v: 255 if v >= 245 else 0
+        )
+        across = _profile(white, w)
+        down = _profile(white.transpose(Image.Transpose.TRANSPOSE), h)
+        side, tall = _bars(across, w), _bars(down, h)
+        # a white edge on the other axis too is a white background, not padding
+        if bool(side) == bool(tall) or max(down[0], down[-1]) >= 250 and side:
+            return name
+        if max(across[0], across[-1]) >= 250 and tall:
+            return name
+        wide = tall is not None and w > h - sum(tall)  # the extra pixel below is not counted
+        if side:  # one more pixel: the edge's own blend is no longer white but not picture
+            img = img.crop((side[0] + 1, 0, w - side[1] - 1, h))
+        elif tall and wide:
+            img.paste((0, 0, 0), (0, 0, w, tall[0] + 1))
+            img.paste((0, 0, 0), (0, h - tall[1] - 1, w, h))
+        elif tall:
+            img = img.crop((0, tall[0] + 1, w, h - tall[1] - 1))
+        out = io.BytesIO()
+        img.save(out, "JPEG", quality=85)
+        tag = name.rsplit(".", 1)[0].partition("-")[2]  # "" the list copy, "l" the old large
+        side_px = {"": images.MAX_SIDE, "l": 1600}.get(tag) or int(tag)
+        return images.store(out.getvalue(), img_dir, side_px)
+    except Exception as e:  # pylint: disable=broad-exception-caught
+        log.warning("white bars of %s: %s", name, type(e).__name__)
+        return name
 
 
 def store(db: DB, items: list[collect.Item]) -> None:
@@ -151,6 +214,7 @@ def photo(db: DB, s: Settings, listing: dict) -> str:
         return listing["photo"]
     name = images.download(listing["image"], s.img_dir, referer=listing["url"])
     if name:
+        name = unbar(name, s.img_dir)
         db.run("UPDATE listings SET photo = ? WHERE id = ?", name, listing["id"])
         twins.fingerprint(db, s, listing | {"photo": name, "photo_hash": None})
     return name
@@ -177,14 +241,18 @@ def fill_detail(db: DB, s: Settings, model: LLM, listing: dict) -> dict:
         log.warning("detail for listing %s failed: %s", listing["id"], type(e).__name__)
         return old
     files, missed = [], 0
+    was: dict[str, set[str]] = {}  # cropped name -> the names it came from
     for url in got["images"]:
         try:
-            files.append(full(images.fetch(url, listing["url"]), s.img_dir))
+            big = full(images.fetch(url, listing["url"]), s.img_dir)
+            files.append(unbar(big, s.img_dir))
+            was.setdefault(files[-1], set()).add(big)
         except Exception as e:  # pylint: disable=broad-exception-caught
             missed += 1
             log.warning("detail photo failed: %s", type(e).__name__)
     cleared = old.get("photos", [])
-    fresh = [f for f in dict.fromkeys(files) if f not in cleared]
+    # a photo cleared before bars were cut is under its old name: not asked about again
+    fresh = [f for f in dict.fromkeys(files) if f not in cleared and not was[f] & set(cleared)]
     clear: bool | None = True
     if fresh:
         shots = [images.as_jpeg((s.img_dir / f).read_bytes(), 768) for f in fresh]

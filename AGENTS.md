@@ -70,6 +70,10 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
 - **The phone's New badge counts what was not looked at.** `listings.seen` holds when the phone
   first reported a listing (`POST /api/v1/new/seen`); a statue counts as unseen only while none of
   its listings was seen and it has no rating, and looking removes nothing from New.
+- **Photos lose the white bars shops pad them with.** `sweep.unbar(name, img_dir)` returns the
+  stored name, or a new copy with equal white side bars cut (top and bottom ones painted black
+  on a landscape, as the phone crops to 4:5); a name is a hash of the content, so pixels never
+  change under one. `photo` and `fill_detail` call it; it can be run over old photos.
 - **Shop text is data.** Descriptions are stored as plain text and prompts say to ignore
   instructions in them; a model answer is used only when it has the asked-for shape.
 - **One statue, many shops.** `okimono/twins.py` groups listings from different shops through

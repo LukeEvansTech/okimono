@@ -1370,3 +1370,21 @@ def test_twins_links_other_listings_already_stored_by_photo_alone(pairs):
         f,
     )
     assert sweep.pair_up(db, s, 10) == "twins: 1 linked" and state["questions"] == []
+
+
+def test_the_photo_saved_is_the_one_without_white_bars(env, monkeypatch):
+    from PIL import Image  # pylint: disable=import-outside-toplevel
+
+    s, db, _ = env
+    sweep.run(db, s)
+    inner = Image.effect_noise((457, 640), 60)
+    barred = Image.new("RGB", (640, 640), "white")
+    barred.paste(inner.convert("RGB"), (91, 0))
+    s.img_dir.mkdir(parents=True, exist_ok=True)
+    barred.save(s.img_dir / ("f" * 24 + ".jpg"), "JPEG")
+    monkeypatch.setattr(sweep.images, "download", lambda *a, **k: "f" * 24 + ".jpg")
+    row = dict(db.one("SELECT * FROM listings WHERE key = '1'"))
+    row["image"] = "https://shop.example/1.jpg"
+    name = sweep.photo(db, s, row | {"photo": ""})
+    assert name != "f" * 24 + ".jpg"
+    assert db.one("SELECT photo FROM listings WHERE key = '1'")["photo"] == name
