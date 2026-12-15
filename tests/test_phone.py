@@ -662,3 +662,42 @@ def test_today_lists_its_picks_in_the_order_the_mail_did(made):
     db.put(sweep.LAST_MAIL, {"ids": [7, 2, 4], "at": "2026-01-02 07:03:00", "sent": True})
     groups = client.get("/api/v1/today").json()["groups"]
     assert [[c["id"] for c in g["items"]] for g in groups] == [[7, 1], []]  # 4 is rated bad
+
+
+def test_new_counts_only_what_was_not_looked_at(made):
+    client, db, _ = made
+    seed(db)
+
+    def unseen():
+        return {g["key"]: g["unseen"] for g in client.get("/api/v1/new").json()["groups"]}
+
+    before = client.get("/api/v1/new").json()
+    ids = [c["id"] for c in client.get("/api/v1/new/picks").json()["items"]]
+    assert ids and unseen()["picks"] == len(ids) - 1  # the rated statue is not counted
+    seen_at = None
+    for _ in range(2):
+        r = client.post("/api/v1/new/seen", json={"ids": ids + [999]})
+        assert r.status_code == 200
+        row = db.one("SELECT seen FROM listings WHERE id = ?", ids[-1])
+        seen_at = seen_at or row["seen"]
+        assert row["seen"] == seen_at  # the first time stays
+    assert unseen()["picks"] == 0
+    after = r.json()
+    for b, a in zip(before["groups"], after["groups"]):
+        assert b["count"] == a["count"]
+    assert len(client.get("/api/v1/new/picks").json()["items"]) == len(ids)
+    # a second shop's listing joining a seen statue does not bring the count back
+    listing(db, 20, "Other Shop", "Captain Wren on deck again", 3, twin_of=ids[0])
+    assert unseen()["picks"] == 0
+    assert client.post("/api/v1/new/seen", json={"ids": list(range(301))}).status_code == 422
+
+
+def test_an_existing_database_gets_the_seen_column(tmp_path):
+    path = tmp_path / "okimono.db"
+    c = sqlite3.connect(path)
+    c.execute(
+        "CREATE TABLE listings (id INTEGER PRIMARY KEY, source TEXT, key TEXT, first_seen TEXT)"
+    )
+    c.commit()
+    c.close()
+    assert "seen" in [r[1] for r in open_db(path).all("PRAGMA table_info(listings)")]
