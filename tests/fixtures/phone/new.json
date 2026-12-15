@@ -3,12 +3,14 @@
     {
       "key": "picks",
       "word": "For you",
-      "count": 5
+      "count": 5,
+      "unseen": 4
     },
     {
       "key": "other",
       "word": "Other new listings",
-      "count": 0
+      "count": 0,
+      "unseen": 0
     }
   ],
   "waiting": 1

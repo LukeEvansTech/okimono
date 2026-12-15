@@ -6,14 +6,14 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any, Callable
+from typing import Annotated, Any, Callable
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from fieldkit import api, scheduler, verdict
+from fieldkit import api, runs, scheduler, verdict
 from fieldkit.db import DB
 from fieldkit.llm import LLM
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import collection, profile, sweep, views, votes
 from .config import Settings
@@ -40,6 +40,12 @@ class VoteForm(BaseModel):
     reasons: list[str] = []
     # the version the phone read, when it sends one: a rating changed since is then refused
     version: int | None = None
+
+
+class SeenForm(BaseModel):
+    ids: list[Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]] = Field(
+        max_length=views.NEW_LIMIT
+    )
 
 
 def reasons() -> list[dict[str, str]]:
@@ -134,10 +140,27 @@ def mount(  # pylint: disable=too-many-locals
         cards = views.new_cards(db)
         return {
             "groups": [
-                {"key": k, "word": w, "count": len(cards[k])} for k, w in views.NEW_GROUPS.items()
+                {
+                    "key": k,
+                    "word": w,
+                    "count": len(cards[k]),
+                    "unseen": sum(views.unseen(c) for c in cards[k]),
+                }
+                for k, w in views.NEW_GROUPS.items()
             ],
             "waiting": views.waiting(db),
         }
+
+    @app.post("/api/v1/new/seen")
+    def new_seen(form: SeenForm) -> dict[str, Any]:
+        for i in form.ids:  # the whole statue, hidden listings too; an unknown id matches nothing
+            db.run(
+                "UPDATE listings SET seen = ? WHERE seen IS NULL AND COALESCE(twin_of, id) ="
+                " (SELECT COALESCE(twin_of, id) FROM listings WHERE id = ?)",
+                runs.now(),
+                i,
+            )
+        return new_parts()
 
     @app.get("/api/v1/new/{group}")
     def new_cards(request: Request, group: str) -> dict[str, Any]:

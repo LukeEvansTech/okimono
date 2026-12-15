@@ -67,6 +67,9 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
   screen reads and presses through `/api/v1/rate`, served by the same call. A mail with no
   listings opens New instead, through fieldkit's `/open`. `/mail/rate` (`web.mail_rate`) only
   serves the Good and Bad links in mails sent before 2026-12-15; remove it after 2027-01-15.
+- **The phone's New badge counts what was not looked at.** `listings.seen` holds when the phone
+  first reported a listing (`POST /api/v1/new/seen`); a statue counts as unseen only while none of
+  its listings was seen and it has no rating, and looking removes nothing from New.
 - **Photos lose the white bars shops pad them with.** `sweep.unbar(name, img_dir)` returns the
   stored name, or a new copy with equal white side bars cut (top and bottom ones painted black
   on a landscape, as the phone crops to 4:5); a name is a hash of the content, so pixels never

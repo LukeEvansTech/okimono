@@ -114,6 +114,11 @@ def _cards(db: DB, rows: list) -> dict[str, list[dict]]:
     }
 
 
+def unseen(card: dict) -> bool:
+    """Not looked at on the phone yet: no listing of the statue was, and it carries no rating."""
+    return card["vote"] is None and not any(m["seen"] for m in card["shops"])
+
+
 SHOWN = "SELECT * FROM listings WHERE judged IS NOT NULL AND dropped = 0"
 NEWEST = " ORDER BY first_seen DESC, liked DESC, name"
 # How many of the newest listings New holds.
