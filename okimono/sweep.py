@@ -101,7 +101,7 @@ def unbar(name: str, img_dir: Path) -> str:
             return name
         if min(across[0], across[-1]) >= 250 and tall:
             return name
-        wide = bool(tall) and w > h - sum(tall)  # the extra pixel below is not counted
+        wide = tall is not None and w > h - sum(tall)  # the extra pixel below is not counted
         if side:  # one more pixel: the edge's own blend is no longer white but not picture
             img = img.crop((side[0] + 1, 0, w - side[1] - 1, h))
         elif tall and wide:
@@ -240,7 +240,8 @@ def fill_detail(db: DB, s: Settings, model: LLM, listing: dict) -> dict:
     except Exception as e:  # pylint: disable=broad-exception-caught
         log.warning("detail for listing %s failed: %s", listing["id"], type(e).__name__)
         return old
-    files, missed, was = [], 0, {}  # was: cropped name -> the names it came from
+    files, missed = [], 0
+    was: dict[str, set[str]] = {}  # cropped name -> the names it came from
     for url in got["images"]:
         try:
             big = full(images.fetch(url, listing["url"]), s.img_dir)
