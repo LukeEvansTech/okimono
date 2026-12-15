@@ -2,6 +2,7 @@
 Every name and number here is made up."""
 
 # pylint: disable=redefined-outer-name  # pytest fixtures are injected by name
+import datetime as dt
 import functools
 import json
 from pathlib import Path
@@ -198,6 +199,26 @@ def test_a_sweep_that_read_no_shop_says_so_once_until_one_works(env, monkeypatch
     assert swept(True, notify_on=False) == ("success", [failed])  # a quiet one counts as working
     assert swept(False) == ("failed", [failed, failed])
     assert [n["title"] for n in alert_rows(client)] == [failed, failed]
+
+
+def test_a_mail_that_could_not_be_sent_says_so_once_and_goes_next_time(env, monkeypatch):
+    s, db, state, alerts, _ = setup(env, monkeypatch)
+    failed = "Problem: the mail failed"
+    state["mail"] = "failed: SMTPConnectError"
+    run = a_pick(s, db, state)
+    row = db.one("SELECT status, listings, alerts FROM runs WHERE id = ?", run)
+    assert tuple(row) == ("success", 3, "failed: SMTPConnectError")  # the read did work
+    assert [a[1] for a in alerts] == [failed] and "SMTPConnectError" in alerts[0][2]
+    sweep.run(db, s)
+    assert len(alerts) == 1  # already told
+    state["mail"] = "sent"
+    sweep.run(db, s)
+    assert test_app.subjects(state) == ["Okimono: 1 for you, 0 other new"]
+    assert [a[1] for a in alerts] == [failed, "New for you: Item 3"]
+    # the weekly mail, on a Monday with nothing new
+    state["today"], state["mail"] = dt.datetime(2026, 1, 12, 7, tzinfo=dt.UTC), "failed: OSError"
+    sweep.run(db, s)
+    assert [a[1] for a in alerts][2:] == [failed]
 
 
 def test_a_crash_is_told_even_when_the_run_cannot_be_recorded(env, monkeypatch):
