@@ -58,18 +58,25 @@ def full(raw: bytes, img_dir: Path) -> str:
     return images.store(raw, img_dir, 1600)
 
 
-def _bars(white: Image.Image, n: int) -> tuple[int, int] | None:
-    """The widths of two equal white bars at the start and end of a row of ``n`` columns, or
-    None. ``white`` is 255 where a pixel is near-white; the bar must be white across its whole
-    length and the line just inside it mostly not white (a studio background is no bar)."""
-    col = list(white.resize((n, 1), Image.Resampling.BOX).get_flattened_data())
-    a = next((i for i, v in enumerate(col) if v < 230), n)
-    b = next((i for i, v in enumerate(reversed(col)) if v < 230), n)
-    if min(a, b) < 0.03 * n or abs(a - b) > 0.02 * n or a + b + 6 >= n:
+def _profile(white: Image.Image, n: int) -> list[int]:
+    """How white each of the ``n`` columns is, 0 to 255."""
+    return list(white.resize((n, 1), Image.Resampling.BOX).get_flattened_data())
+
+
+def _edge(col: list[int]) -> int | None:
+    """Where the picture starts after a white bar at the start of ``col``: the first column
+    mostly not white, reached within a few pixels of the bar's end (JPEG blur), or None. A
+    studio background fades into the figure over many pixels and gives None."""
+    i = next((i for i, v in enumerate(col) if v < 245), len(col))
+    return next((j for j in range(i, min(i + 9, len(col))) if col[j] <= 51), None)
+
+
+def _bars(col: list[int], n: int) -> tuple[int, int] | None:
+    """The widths of two equal white bars at the start and end of ``n`` columns, or None."""
+    a, b = _edge(col), _edge(col[::-1])
+    if a is None or b is None or min(a, b) < 0.03 * n or abs(a - b) > 0.02 * n or a + b >= n:
         return None
-    if col[a + 3] > 51 or col[n - 1 - b - 3] > 51:
-        return None
-    return a + 2, b + 2  # two more pixels, for the blur along the edge
+    return a + 1, b + 1  # one more pixel: the edge's own blend is no longer white but not picture
 
 
 def unbar(name: str, img_dir: Path) -> str:
@@ -84,8 +91,13 @@ def unbar(name: str, img_dir: Path) -> str:
         white = ImageChops.darker(ImageChops.darker(r, g), b).point(
             lambda v: 255 if v >= 245 else 0
         )
-        side, tall = _bars(white, w), _bars(white.transpose(Image.Transpose.TRANSPOSE), h)
-        if bool(side) == bool(tall):  # no bars, or white on all four sides
+        across = _profile(white, w)
+        down = _profile(white.transpose(Image.Transpose.TRANSPOSE), h)
+        side, tall = _bars(across, w), _bars(down, h)
+        # a white edge on the other axis too is a white background, not padding
+        if bool(side) == bool(tall) or min(down[0], down[-1]) >= 250 and side:
+            return name
+        if min(across[0], across[-1]) >= 250 and tall:
             return name
         if side:
             img = img.crop((side[0], 0, w - side[1], h))
@@ -225,15 +237,18 @@ def fill_detail(db: DB, s: Settings, model: LLM, listing: dict) -> dict:
     except Exception as e:  # pylint: disable=broad-exception-caught
         log.warning("detail for listing %s failed: %s", listing["id"], type(e).__name__)
         return old
-    files, missed = [], 0
+    files, missed, was = [], 0, {}
     for url in got["images"]:
         try:
-            files.append(unbar(full(images.fetch(url, listing["url"]), s.img_dir), s.img_dir))
+            big = full(images.fetch(url, listing["url"]), s.img_dir)
+            files.append(unbar(big, s.img_dir))
+            was[files[-1]] = big
         except Exception as e:  # pylint: disable=broad-exception-caught
             missed += 1
             log.warning("detail photo failed: %s", type(e).__name__)
     cleared = old.get("photos", [])
-    fresh = [f for f in dict.fromkeys(files) if f not in cleared]
+    # a photo cleared before bars were cut is under its old name: not asked about again
+    fresh = [f for f in dict.fromkeys(files) if f not in cleared and was[f] not in cleared]
     clear: bool | None = True
     if fresh:
         shots = [images.as_jpeg((s.img_dir / f).read_bytes(), 768) for f in fresh]

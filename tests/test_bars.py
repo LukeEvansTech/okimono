@@ -88,3 +88,14 @@ def test_a_large_copy_stays_large_and_a_second_run_changes_nothing(tmp_path):
         assert sweep.unbar(name, tmp_path) == new  # the same input, the same name
     small = sweep.unbar(put(tmp_path, padded(figure(457, 640)), name="e" * 24 + ".jpg"), tmp_path)
     assert images.MAX_SIDE == 640 and not small.endswith("-1600.jpg")
+
+
+def test_a_white_edge_on_every_side_or_a_wide_detail_is_not_padding(tmp_path):
+    box = Image.new("RGB", (640, 640), "white")  # white all round a plain rectangle
+    box.paste(figure(320, 576), (160, 32))
+    name = put(tmp_path, box)
+    assert sweep.unbar(name, tmp_path) == name
+    arm = product(300, 600, (170, 20))  # a thin part reaching out sideways from the figure
+    arm.paste(figure(170, 36), (0, 300))
+    name = put(tmp_path, arm, "g" * 24 + ".jpg")
+    assert sweep.unbar(name, tmp_path) == name
