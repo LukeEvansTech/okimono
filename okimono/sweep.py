@@ -68,6 +68,8 @@ def _edge(col: list[int]) -> int | None:
     mostly not white, reached within a few pixels of the bar's end (JPEG blur), or None. A
     studio background fades into the figure over many pixels and gives None."""
     i = next((i for i, v in enumerate(col) if v < 245), len(col))
+    if i < 0.03 * len(col):  # a real white run first, not a blur
+        return None
     return next((j for j in range(i, min(i + 9, len(col))) if col[j] <= 51), None)
 
 
@@ -76,7 +78,7 @@ def _bars(col: list[int], n: int) -> tuple[int, int] | None:
     a, b = _edge(col), _edge(col[::-1])
     if a is None or b is None or min(a, b) < 0.03 * n or abs(a - b) > 0.02 * n or a + b >= n:
         return None
-    return a + 1, b + 1  # one more pixel: the edge's own blend is no longer white but not picture
+    return a, b
 
 
 def unbar(name: str, img_dir: Path) -> str:
@@ -99,13 +101,14 @@ def unbar(name: str, img_dir: Path) -> str:
             return name
         if min(across[0], across[-1]) >= 250 and tall:
             return name
-        if side:
-            img = img.crop((side[0], 0, w - side[1], h))
-        elif tall and w > h - sum(tall):
-            img.paste((0, 0, 0), (0, 0, w, tall[0]))
-            img.paste((0, 0, 0), (0, h - tall[1], w, h))
+        wide = bool(tall) and w > h - sum(tall)  # the extra pixel below is not counted
+        if side:  # one more pixel: the edge's own blend is no longer white but not picture
+            img = img.crop((side[0] + 1, 0, w - side[1] - 1, h))
+        elif tall and wide:
+            img.paste((0, 0, 0), (0, 0, w, tall[0] + 1))
+            img.paste((0, 0, 0), (0, h - tall[1] - 1, w, h))
         elif tall:
-            img = img.crop((0, tall[0], w, h - tall[1]))
+            img = img.crop((0, tall[0] + 1, w, h - tall[1] - 1))
         out = io.BytesIO()
         img.save(out, "JPEG", quality=85)
         tag = name.rsplit(".", 1)[0].partition("-")[2]  # "" the list copy, "l" the old large
@@ -237,18 +240,18 @@ def fill_detail(db: DB, s: Settings, model: LLM, listing: dict) -> dict:
     except Exception as e:  # pylint: disable=broad-exception-caught
         log.warning("detail for listing %s failed: %s", listing["id"], type(e).__name__)
         return old
-    files, missed, was = [], 0, {}
+    files, missed, was = [], 0, {}  # was: cropped name -> the names it came from
     for url in got["images"]:
         try:
             big = full(images.fetch(url, listing["url"]), s.img_dir)
             files.append(unbar(big, s.img_dir))
-            was[files[-1]] = big
+            was.setdefault(files[-1], set()).add(big)
         except Exception as e:  # pylint: disable=broad-exception-caught
             missed += 1
             log.warning("detail photo failed: %s", type(e).__name__)
     cleared = old.get("photos", [])
     # a photo cleared before bars were cut is under its old name: not asked about again
-    fresh = [f for f in dict.fromkeys(files) if f not in cleared and was[f] not in cleared]
+    fresh = [f for f in dict.fromkeys(files) if f not in cleared and not was[f] & set(cleared)]
     clear: bool | None = True
     if fresh:
         shots = [images.as_jpeg((s.img_dir / f).read_bytes(), 768) for f in fresh]

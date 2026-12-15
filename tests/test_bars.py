@@ -99,3 +99,15 @@ def test_a_white_edge_on_every_side_or_a_wide_detail_is_not_padding(tmp_path):
     arm.paste(figure(170, 36), (0, 300))
     name = put(tmp_path, arm, "g" * 24 + ".jpg")
     assert sweep.unbar(name, tmp_path) == name
+
+
+def test_a_near_square_portrait_is_cut_and_a_blur_is_not_a_bar(tmp_path):
+    img = Image.new("RGB", (400, 640), "white")
+    img.paste(figure(400, 401), (0, 120))
+    w, h = size(tmp_path, sweep.unbar(put(tmp_path, img), tmp_path))
+    assert w == 400 and h < 640  # cut, not painted black
+    soft = figure(160, 160)  # half-white columns at each edge only, no white run
+    soft.paste((255, 255, 255), (0, 0, 6, 160))
+    soft.paste(figure(6, 160, 2).point(lambda v: v + 50), (0, 0))
+    name = put(tmp_path, soft, "h" * 24 + ".jpg")
+    assert sweep.unbar(name, tmp_path) == name
