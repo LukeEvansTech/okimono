@@ -67,6 +67,10 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
   screen reads and presses through `/api/v1/rate`, served by the same call. A mail with no
   listings opens New instead, through fieldkit's `/open`. `/mail/rate` (`web.mail_rate`) only
   serves the Good and Bad links in mails sent before 2026-12-15; remove it after 2027-01-15.
+- **Photos lose the white bars shops pad them with.** `sweep.unbar(name, img_dir)` returns the
+  stored name, or a new copy with equal white side bars cut (top and bottom ones painted black
+  on a landscape, as the phone crops to 4:5); a name is a hash of the content, so pixels never
+  change under one. `photo` and `fill_detail` call it; it can be run over old photos.
 - **Shop text is data.** Descriptions are stored as plain text and prompts say to ignore
   instructions in them; a model answer is used only when it has the asked-for shape.
 - **One statue, many shops.** `okimono/twins.py` groups listings from different shops through

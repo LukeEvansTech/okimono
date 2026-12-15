@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import io
 import json
 import logging
 from pathlib import Path
@@ -20,6 +21,7 @@ from fieldkit import collect, design, images, mail, notify, runs, seen, verdict
 from fieldkit.db import DB
 from fieldkit.llm import LLM
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from PIL import Image, ImageChops
 
 from . import judge, profile, sources, twins, votes
 from .config import Settings
@@ -54,6 +56,52 @@ def full(raw: bytes, img_dir: Path) -> str:
     if (img_dir / old).exists():
         return old  # a gallery already holding it must not gain a second copy
     return images.store(raw, img_dir, 1600)
+
+
+def _bars(white: Image.Image, n: int) -> tuple[int, int] | None:
+    """The widths of two equal white bars at the start and end of a row of ``n`` columns, or
+    None. ``white`` is 255 where a pixel is near-white; the bar must be white across its whole
+    length and the line just inside it mostly not white (a studio background is no bar)."""
+    col = list(white.resize((n, 1), Image.Resampling.BOX).get_flattened_data())
+    a = next((i for i, v in enumerate(col) if v < 230), n)
+    b = next((i for i, v in enumerate(reversed(col)) if v < 230), n)
+    if min(a, b) < 0.03 * n or abs(a - b) > 0.02 * n or a + b + 6 >= n:
+        return None
+    if col[a + 3] > 51 or col[n - 1 - b - 3] > 51:
+        return None
+    return a + 2, b + 2  # two more pixels, for the blur along the edge
+
+
+def unbar(name: str, img_dir: Path) -> str:
+    """The stored photo's name, or that of a new copy without the solid white bars some shops
+    pad a portrait or landscape picture with. Side bars are cut; top and bottom bars are cut
+    too, unless the rest is wider than tall: the phone crops to 4:5, so they are painted black.
+    The copy keeps the size of the original. Any file that cannot be read keeps its name."""
+    try:
+        img = Image.open(img_dir / name).convert("RGB")
+        w, h = img.size
+        r, g, b = img.split()
+        white = ImageChops.darker(ImageChops.darker(r, g), b).point(
+            lambda v: 255 if v >= 245 else 0
+        )
+        side, tall = _bars(white, w), _bars(white.transpose(Image.Transpose.TRANSPOSE), h)
+        if bool(side) == bool(tall):  # no bars, or white on all four sides
+            return name
+        if side:
+            img = img.crop((side[0], 0, w - side[1], h))
+        elif tall and w > h - sum(tall):
+            img.paste((0, 0, 0), (0, 0, w, tall[0]))
+            img.paste((0, 0, 0), (0, h - tall[1], w, h))
+        elif tall:
+            img = img.crop((0, tall[0], w, h - tall[1]))
+        out = io.BytesIO()
+        img.save(out, "JPEG", quality=85)
+        tag = name.rsplit(".", 1)[0].partition("-")[2]  # "" the list copy, "l" the old large
+        side_px = {"": images.MAX_SIDE, "l": 1600}.get(tag) or int(tag)
+        return images.store(out.getvalue(), img_dir, side_px)
+    except Exception as e:  # pylint: disable=broad-exception-caught
+        log.warning("white bars of %s: %s", name, type(e).__name__)
+        return name
 
 
 def store(db: DB, items: list[collect.Item]) -> None:
@@ -151,6 +199,7 @@ def photo(db: DB, s: Settings, listing: dict) -> str:
         return listing["photo"]
     name = images.download(listing["image"], s.img_dir, referer=listing["url"])
     if name:
+        name = unbar(name, s.img_dir)
         db.run("UPDATE listings SET photo = ? WHERE id = ?", name, listing["id"])
         twins.fingerprint(db, s, listing | {"photo": name, "photo_hash": None})
     return name
@@ -179,7 +228,7 @@ def fill_detail(db: DB, s: Settings, model: LLM, listing: dict) -> dict:
     files, missed = [], 0
     for url in got["images"]:
         try:
-            files.append(full(images.fetch(url, listing["url"]), s.img_dir))
+            files.append(unbar(full(images.fetch(url, listing["url"]), s.img_dir), s.img_dir))
         except Exception as e:  # pylint: disable=broad-exception-caught
             missed += 1
             log.warning("detail photo failed: %s", type(e).__name__)
