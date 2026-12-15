@@ -67,7 +67,7 @@ def _edge(col: list[int]) -> int | None:
     """Where the picture starts after a white bar at the start of ``col``: the first column
     mostly not white, reached within a few pixels of the bar's end (JPEG blur), or None. A
     studio background fades into the figure over many pixels and gives None."""
-    i = next((i for i, v in enumerate(col) if v < 252), len(col))
+    i = next((i for i, v in enumerate(col) if v < 253), len(col))
     if i < 0.03 * len(col):  # a real white run first, not a blur
         return None
     return next((j for j in range(i, min(i + 9, len(col))) if col[j] <= 51), None)
@@ -97,9 +97,9 @@ def unbar(name: str, img_dir: Path) -> str:
         down = _profile(white.transpose(Image.Transpose.TRANSPOSE), h)
         side, tall = _bars(across, w), _bars(down, h)
         # a white edge on the other axis too is a white background, not padding
-        if bool(side) == bool(tall) or min(down[0], down[-1]) >= 250 and side:
+        if bool(side) == bool(tall) or max(down[0], down[-1]) >= 250 and side:
             return name
-        if min(across[0], across[-1]) >= 250 and tall:
+        if max(across[0], across[-1]) >= 250 and tall:
             return name
         wide = tall is not None and w > h - sum(tall)  # the extra pixel below is not counted
         if side:  # one more pixel: the edge's own blend is no longer white but not picture
