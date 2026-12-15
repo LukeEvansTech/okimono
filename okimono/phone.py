@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any, Callable
+from typing import Annotated, Any, Callable
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -43,7 +43,9 @@ class VoteForm(BaseModel):
 
 
 class SeenForm(BaseModel):
-    ids: list[int] = Field(max_length=views.NEW_LIMIT)
+    ids: list[Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]] = Field(
+        max_length=views.NEW_LIMIT
+    )
 
 
 def reasons() -> list[dict[str, str]]:
@@ -151,8 +153,13 @@ def mount(  # pylint: disable=too-many-locals
 
     @app.post("/api/v1/new/seen")
     def new_seen(form: SeenForm) -> dict[str, Any]:
-        for i in form.ids:  # an unknown id matches nothing; the first time stays
-            db.run("UPDATE listings SET seen = ? WHERE id = ? AND seen IS NULL", runs.now(), i)
+        for i in form.ids:  # the whole statue, hidden listings too; an unknown id matches nothing
+            db.run(
+                "UPDATE listings SET seen = ? WHERE seen IS NULL AND COALESCE(twin_of, id) ="
+                " (SELECT COALESCE(twin_of, id) FROM listings WHERE id = ?)",
+                runs.now(),
+                i,
+            )
         return new_parts()
 
     @app.get("/api/v1/new/{group}")

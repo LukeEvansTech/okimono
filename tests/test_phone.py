@@ -689,7 +689,14 @@ def test_new_counts_only_what_was_not_looked_at(made):
     # a second shop's listing joining a seen statue does not bring the count back
     listing(db, 20, "Other Shop", "Captain Wren on deck again", 3, twin_of=ids[0])
     assert unseen()["picks"] == 0
-    assert client.post("/api/v1/new/seen", json={"ids": list(range(301))}).status_code == 422
+    for bad in (list(range(1, 302)), [2**63], [True]):
+        assert client.post("/api/v1/new/seen", json={"ids": bad}).status_code == 422
+    # a statue stays seen when the listing that was looked at is later hidden
+    listing(db, 30, "Other Shop", "Lantern keeper", 3)
+    listing(db, 31, "Sample Figures", "Lantern keeper statue", 3, twin_of=30)
+    client.post("/api/v1/new/seen", json={"ids": [31]})
+    db.run("UPDATE listings SET dropped = 1 WHERE id = 31")
+    assert unseen()["picks"] == 0
 
 
 def test_an_existing_database_gets_the_seen_column(tmp_path):
