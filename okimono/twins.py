@@ -255,10 +255,18 @@ def group(
     mail = [shown[r["id"]] for r in picks + (others or []) if r["id"] in shown]
     # Every photo first: a pair it links needs no question.
     linked = sum(by_photo(db, r, pool) for r in mail)
+    if not model.on:
+        return linked
     for r in mail:
-        close = candidates(
-            r["name"], [(p["id"], p["name"]) for p in pool if p["source"] != r["source"]]
-        )
+        # Picks and the rest have their own places, so neither crowds the other out.
+        near_by = [p for p in pool if p["source"] != r["source"] and p["photo"]]
+        close = [
+            i
+            for pick in (True, False)
+            for i in candidates(
+                r["name"], [(p["id"], p["name"]) for p in near_by if (p["liked"] >= 2) == pick]
+            )
+        ]
         for p in (shown[i] for i in close):
             mine = db.one("SELECT id, twin_of FROM listings WHERE id = ?", r["id"])
             theirs = db.one("SELECT id, twin_of FROM listings WHERE id = ?", p["id"])
@@ -323,5 +331,7 @@ def cards(db: DB, rows: list[dict]) -> list[dict]:
         # listing dropped meanwhile does not take its statue with it.
         members = shown.get(key) or ([] if mine["dropped"] else [r])
         if members:
-            out.append(members[0] | {"shops": members, "liked": max(m["liked"] for m in members)})
+            best = max(members, key=lambda m: m["liked"])  # the reason is for that verdict
+            told = {"liked": best["liked"], "reason": best["reason"]}
+            out.append(members[0] | {"shops": members} | told)
     return out

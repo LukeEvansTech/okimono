@@ -339,8 +339,9 @@ def one_per_statue(db: DB, s: Settings, model: LLM, out: dict, pair: bool) -> No
     # One mail carries only so many. The rest stay new, so the next sweep's mail has them.
     for kind, most in (("picks", MAX_PICKS), ("rest", MAX_REST)):
         for r in out[kind][most:]:
-            out["held"] += [(r["source"], r["key"]), *r.get("also", [])]
-            out["over"] += 1
+            keys = [(r["source"], r["key"]), *r.get("also", [])]
+            out["held"] += keys
+            out["over"] += len(keys)
         out[kind] = out[kind][:most]
 
 
@@ -771,9 +772,12 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
         elif (sorted_["unanswered"] or again[1]) and not (sorted_["answered"] or again[0]):
             result = "failed: the model did not answer"
         else:
-            result = heartbeat(db, s) if notify_on else "nothing new"
+            # With no shop read there is no saying that nothing is new; that has its own alert.
+            result = heartbeat(db, s) if notify_on and read else "nothing new"
         held: dict[str, set[str]] = {}
         for source, key in sorted_["held"]:
+            if result == "sent" and db.one(BY_KEY, source, key)["mailed"]:
+                continue  # it went after all, as another shop of a statue in this mail
             held.setdefault(source, set()).add(key)
         for name, keys in read.items():
             if sample:

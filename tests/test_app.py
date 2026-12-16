@@ -248,6 +248,15 @@ def test_a_quiet_monday_sends_one_heartbeat_a_week(env):
     assert subjects(state) == ["Okimono: nothing new, still running"] * 2
 
 
+def test_a_monday_when_no_shop_could_be_read_does_not_say_nothing_is_new(env):
+    s, db, state = env
+    sweep.run(db, s)
+    state["today"] = dt.datetime(2026, 1, 5, 7, 0, tzinfo=dt.UTC)  # a Monday
+    state["shop"] = None
+    sweep.run(db, s)
+    assert state["sent"] == []
+
+
 def test_a_renamed_listing_is_judged_again_before_it_is_shown(env):
     s, db, state = env
     sweep.run(db, s)
@@ -722,9 +731,19 @@ def test_pages_mail_and_alert_follow_the_shared_design(env, monkeypatch):
     assert "Turtle statue" in rating and 'value="good"' in rating and 'value="bad"' in rating
     heartbeat = sweep.render(s, [], [], [], "Okimono: nothing new", "Nothing new")[0]
     assert "Open Okimono" in heartbeat and "/mail" not in heartbeat and "/today" not in heartbeat
-    # with nothing to rate the button goes to New: the app on an iPhone, the page elsewhere
+    # with nothing to rate the button goes to New: the app on an iPhone whose app opens the link
+    # (known from the phone's last call), the page on any other device or with no phone on record
     to = unescape(heartbeat.split('href="https://okimono.example.test/open?')[1].split('"')[0])
-    for agent, lands in (("iPhone", "okimono://open?path=new"), ("Macintosh", "/new")):
+    app = "okimono://open?path=new"
+    for called, agent, lands in (
+        ("", "iPhone", "/new"),
+        ("0.4.10", "iPhone", "/new"),
+        ("0.4.11", "iPhone", app),
+        ("0.4.11", "Macintosh", "/new"),
+    ):
+        if called:
+            phone = {"user-agent": f"Okimono/{called} (4; iOS 27.2)"}
+            assert client.get("/api/v1/status", headers=phone).status_code == 200
         got = client.get(f"/open?{to}", headers={"user-agent": agent}, follow_redirects=False)
         assert got.headers["location"] == lands
 
@@ -1380,6 +1399,46 @@ def test_the_picks_are_asked_about_before_the_other_listings(pairs, monkeypatch)
     monkeypatch.setenv("OKIMONO_TWIN_CAP", "1")
     sweep.run(db, config.load())
     assert len(state["questions"]) == 1 and "Singularity" in state["questions"][0]
+
+
+def test_other_listings_do_not_crowd_a_pick_out_of_the_question(pairs):
+    s, db, state = pairs
+    state["shops"]["Kaioland"] = [(f"o{n}", KAIO, "\u00a31") for n in range(4)]
+    state["shops"]["FNC"].pop()
+    state["model"] = {KAIO: (False, 0, "not for you")}
+    sweep.run(db, s)  # four older listings with the pick's name, none a pick
+    state["model"], state["same"] = {}, {"same": False}
+    state["shops"]["Kaioland"].append(("k", KAIO + " Deluxe", "\u00a3420.00"))
+    state["shops"]["FNC"].append(("f", FNC, "\u00a3389.00"))
+    sweep.run(db, s)
+    assert sum('Deluxe"' in q for q in state["questions"]) == 1
+
+
+def test_a_statue_gives_the_reason_of_the_listing_that_made_it_a_pick(pairs):
+    s, db, state = pairs
+    state["model"] = {KAIO: (False, 1, "not a character you collect"), FNC: (False, 3, "for you")}
+    sweep.run(db, s)
+    assert subjects(state) == ["Okimono: 1 for you, 0 other new"]
+    assert "for you" in mailed(db) and "not a character you collect" not in mailed(db)
+
+
+def test_a_held_listing_mailed_as_another_shop_of_a_pick_is_not_mailed_again(pairs, monkeypatch):
+    s, db, state = pairs
+    state["shops"]["FNC"].pop()
+    state["model"] = {KAIO: (False, 1, "not for you")}
+    state["mail"] = "failed: refused"
+    sweep.run(db, s)  # judged, but its mail failed, so it is still new
+    state["mail"] = "sent"
+    state["shops"]["FNC"].append(("f", KAIO + " Dragon", "\u00a3389.00"))
+    monkeypatch.setattr(
+        sweep.profile, "score", lambda name, *_: (int("Dragon" in name), [])
+    )  # the new pick is asked about first, and the cap holds the old one
+    monkeypatch.setenv("OKIMONO_JUDGE_CAP", "1")
+    sweep.run(db, config.load())
+    assert subjects(state) == ["Okimono: 1 for you, 0 other new"]
+    assert "\u00a3420.00" in mailed(db)
+    sweep.run(db, s)
+    assert len(state["sent"]) == 1
 
 
 def test_a_mail_carries_no_shop_status_and_the_runs_page_says_what_is_held(env, monkeypatch):

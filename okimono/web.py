@@ -362,7 +362,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             raise pages.not_found("No email on record", "Open Runs", "/runs")
         return HTMLResponse(m["html"])
 
-    sweep.mail.open_page(app, tpl)
+    # 0.4.8 opened a mail's rate link; 0.4.11 is the first built to open the other one too.
+    sweep.mail.open_page(app, tpl, db=db, since="0.4.11")
     act, undo = mail_rate(db)
     pages.mail_action(app, tpl, db=db, path=sweep.MAIL_RATE, act=act, undo=undo)
     items, rate = rate_page(db)
