@@ -41,7 +41,7 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
 - **A refused source may be worked around** (owner's decision, 2026-12-13):
   a browser's handshake or User-Agent, a rendered browser, proxy rotation and captcha solving
   are all allowed for a source that refuses a plain fetch. Use the lightest one that works. A
-  source that stays blocked is recorded as failed and shown in coverage.
+  source that stays blocked is recorded as failed and shown on the Runs page.
 - **Every scheduled pipeline has two alerts.** The cluster alerts on the age of its last success,
   not on errors or liveness. The app itself sends `Problem: the sweep crashed` when a sweep
   raises and a quiet `Problem: the sweep failed` when every shop failed, once until a sweep
@@ -65,13 +65,16 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
   never change `drop`. `/today` is the last mail's listings with the buttons. Nothing is
   rated in the mail itself: its one button, Open in Okimono, goes to the signed page `/rate`
   (`sweep.rate_link`) from fieldkit's `verdict.rate_page` (`web.rate_page`): Good or Bad per
-  statue, a second press takes it off. An iPhone is handed on to `okimono://rate`, whose
+  statue, a second press takes it off. An iPhone whose app is new enough
+  (`since=` in `web.py`, against the last phone to call) is handed on to `okimono://rate`, whose
   screen reads and presses through `/api/v1/rate`, served by the same call. A mail with no
   listings opens New instead, through fieldkit's `/open`. `/mail/rate` (`web.mail_rate`) only
   serves the Good and Bad links in mails sent before 2026-12-15; remove it after 2027-01-15.
 - **The phone's New badge counts what was not looked at.** `listings.seen` holds when the phone
   first reported a listing (`POST /api/v1/new/seen`); a statue counts as unseen only while none of
   its listings was seen and it has no rating, and looking removes nothing from New.
+- **The mail does not report on the sweep.** No shop status, nothing about the model or what is
+  held over: the Runs page has the shops per run and, from `sweep.HELD`, what the last sweep held.
 - **Photos lose the white bars shops pad them with.** `sweep.unbar(name, img_dir)` returns the
   stored name, or a new copy with equal white side bars cut (top and bottom ones painted black
   on a landscape, as the phone crops to 4:5); a name is a hash of the content, so pixels never
@@ -83,9 +86,10 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
   (`photo_hash`, a difference hash, at most `MAX_BITS` apart; one shared by more than four
   listings of any kind, picks or not, is a placeholder and links nothing) links with no
   question; otherwise a name match plus the model's yes on both
-  photos. No photo, no model or no answer means not the same: both are shown. A group shows
-  only its judged, undropped members, and a listing joining a statue already mailed is marked
-  handled, not mailed. Picks are compared for `RECENT_DAYS` after they were first seen, whether
+  photos. Every listing in the mail is compared, the picks first, so a pair that is not for Luke
+  is still one card. No photo, no model or no answer means not the same: both are shown. A group shows
+  only its judged, undropped members, and a new shop's listing of a statue already mailed is
+  mailed, as a pick when the statue is one: a new shop is a new chance to buy it. Picks are compared for `RECENT_DAYS` after they were first seen, whether
   or not the shop's latest read still shows them. The sweep and the backlog group before they
   mail. `OKIMONO_TWIN_CAP` bounds the questions, counting every call tried (a timeout too); it and
   three failed calls in a row end the new questions for the pass, and photo matches and stored

@@ -243,53 +243,60 @@ def by_photo(db: DB, r: dict, pool: list[dict]) -> int:
 def group(
     db: DB, s: Settings, model: LLM, picks: list[dict], cap: int, others: list[dict] | None = None
 ) -> int:
-    """Link each of ``picks`` to the other shops' listings it is the same statue as: first
-    the same photo (no question), then a similar name the model confirms from both photos.
-    At most ``cap`` questions reach the model (an answer already stored costs none); once it
-    is reached only photo matches and stored answers are applied. ``others``, the listings
-    that are not picks, are linked by photo alone: the model is not asked about what he would
-    not buy. Returns the number of links made."""
+    """Link each of ``picks``, then each of ``others`` (the listings that are not picks), to
+    the other shops' listings it is the same statue as: first the same photo (no question),
+    then a similar name the model confirms from both photos. At most ``cap`` questions reach
+    the model, the picks' first (an answer already stored costs none); once it is reached only
+    photo matches and stored answers are applied. Returns the number of links made."""
     backfill(db, s, 1_000_000)  # every listing with a photo counts towards a placeholder
     unlink_placeholders(db)
-    pool, asked, linked, capped, failures = recent(db), set(), 0, False, 0
-    # A photo is compared with every shown listing; the model is asked only about picks.
     shown = {r["id"]: r for r in recent(db, 0)}
-    everything = list(shown.values())
-    for other in others or []:
-        if other["id"] in shown:
-            linked += by_photo(db, shown[other["id"]], everything)
-    for pick in picks:
-        r = next((p for p in pool if p["id"] == pick["id"]), None)
-        if r is None:
-            continue
-        linked += by_photo(db, r, everything)
-        close = candidates(
-            r["name"], [(p["id"], p["name"]) for p in pool if p["source"] != r["source"]]
+    pool, asked, capped, failures = list(shown.values()), set(), False, 0
+    mail = [shown[r["id"]] for r in picks + (others or []) if r["id"] in shown]
+    # Every photo first: a pair it links needs no question.
+    linked = sum(by_photo(db, r, pool) for r in mail)
+    if not model.on:
+        return linked
+    # Picks and the rest have their own candidates, so neither crowds the other out, and a pair
+    # of picks is asked about before any other pair.
+    pairs = [
+        (r, shown[i])
+        for r in mail
+        for pick in (True, False)
+        for i in candidates(
+            r["name"],
+            [
+                (p["id"], p["name"])
+                for p in pool
+                if p["source"] != r["source"] and p["photo"] and (p["liked"] >= 2) == pick
+            ],
         )
-        for p in (p for p in pool if p["id"] in close):
-            mine = db.one("SELECT id, twin_of FROM listings WHERE id = ?", r["id"])
-            theirs = db.one("SELECT id, twin_of FROM listings WHERE id = ?", p["id"])
-            if head(mine) == head(theirs) or frozenset((r["id"], p["id"])) in asked:
-                continue
-            asked.add(frozenset((r["id"], p["id"])))
-            if not capped and (cap <= 0 or failures >= MAX_FAILURES):
-                log.warning(
-                    "twins: no more same-statue questions this pass (%s)",
-                    "cap reached" if cap <= 0 else f"{failures} failed calls in a row",
-                )
-                capped = True  # no new questions; photos and stored answers still count
-            same, attempted, failed = judge.same(
-                db,
-                model,
-                (r["source"], r["name"], jpeg(s, r)),
-                (p["source"], p["name"], jpeg(s, p)),
-                fresh=not capped,
+    ]
+    pairs.sort(key=lambda x: -sum(p["liked"] >= 2 for p in x))
+    for r, p in pairs:
+        mine = db.one("SELECT id, twin_of FROM listings WHERE id = ?", r["id"])
+        theirs = db.one("SELECT id, twin_of FROM listings WHERE id = ?", p["id"])
+        if head(mine) == head(theirs) or frozenset((r["id"], p["id"])) in asked:
+            continue
+        asked.add(frozenset((r["id"], p["id"])))
+        if not capped and (cap <= 0 or failures >= MAX_FAILURES):
+            log.warning(
+                "twins: no more same-statue questions this pass (%s)",
+                "cap reached" if cap <= 0 else f"{failures} failed calls in a row",
             )
-            cap -= attempted  # a call that timed out counts: the library counts only answers
-            failures = (failures + 1) if failed else (0 if attempted else failures)
-            if same:
-                link(db, mine, theirs, "model")
-                linked += 1
+            capped = True  # no new questions; photos and stored answers still count
+        same, attempted, failed = judge.same(
+            db,
+            model,
+            (r["source"], r["name"], jpeg(s, r)),
+            (p["source"], p["name"], jpeg(s, p)),
+            fresh=not capped,
+        )
+        cap -= attempted  # a call that timed out counts: the library counts only answers
+        failures = (failures + 1) if failed else (0 if attempted else failures)
+        if same:
+            link(db, mine, theirs, "model")
+            linked += 1
     return linked
 
 
@@ -330,5 +337,7 @@ def cards(db: DB, rows: list[dict]) -> list[dict]:
         # listing dropped meanwhile does not take its statue with it.
         members = shown.get(key) or ([] if mine["dropped"] else [r])
         if members:
-            out.append(members[0] | {"shops": members, "liked": max(m["liked"] for m in members)})
+            best = max(members, key=lambda m: m["liked"])  # the reason is for that verdict
+            told = {"liked": best["liked"], "reason": best["reason"]}
+            out.append(members[0] | {"shops": members} | told)
     return out

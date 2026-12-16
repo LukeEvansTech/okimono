@@ -1,5 +1,5 @@
 {% extends "fieldkit_runs.html" %}{% import "fieldkit_page.html" as fkp %}
-{% block before %}<p class="small">{{ fkp.count(stored.collection, "piece", sep=true) }} in the collection, {{ fkp.count(stored.listings, "shop listing", sep=true) }} on record.{% if last_mail %} <a href="/mail">Last email{{ '' if last_mail.sent else ' (preview, not sent)' }}</a>.{% endif %}</p>{% endblock %}
+{% block before %}<p class="small">{{ fkp.count(stored.collection, "piece", sep=true) }} in the collection, {{ fkp.count(stored.listings, "shop listing", sep=true) }} on record.{% if last_mail %} <a href="/mail">Last email{{ '' if last_mail.sent else ' (preview, not sent)' }}</a>.{% endif %}</p>{% for n in held %}<p class="small">{{ n }}</p>{% endfor %}{% endblock %}
 {% block after %}
 {{ fkp.page_head("Load data", sub="The collection and the likes are built outside the app. Loading a file replaces what is here.") }}
 <form class="row" method="post" action="/import" enctype="multipart/form-data">

@@ -248,6 +248,15 @@ def test_a_quiet_monday_sends_one_heartbeat_a_week(env):
     assert subjects(state) == ["Okimono: nothing new, still running"] * 2
 
 
+def test_a_monday_when_no_shop_could_be_read_does_not_say_nothing_is_new(env):
+    s, db, state = env
+    sweep.run(db, s)
+    state["today"] = dt.datetime(2026, 1, 5, 7, 0, tzinfo=dt.UTC)  # a Monday
+    state["shop"] = None
+    sweep.run(db, s)
+    assert state["sent"] == []
+
+
 def test_a_renamed_listing_is_judged_again_before_it_is_shown(env):
     s, db, state = env
     sweep.run(db, s)
@@ -720,11 +729,21 @@ def test_pages_mail_and_alert_follow_the_shared_design(env, monkeypatch):
     path = unescape(mail[rate:].split('"')[1]).removeprefix("https://okimono.example.test")
     rating = client.get(path).text
     assert "Turtle statue" in rating and 'value="good"' in rating and 'value="bad"' in rating
-    heartbeat = sweep.render(s, [], [], [], [], "Okimono: nothing new", "Nothing new")[0]
+    heartbeat = sweep.render(s, [], [], [], "Okimono: nothing new", "Nothing new")[0]
     assert "Open Okimono" in heartbeat and "/mail" not in heartbeat and "/today" not in heartbeat
-    # with nothing to rate the button goes to New: the app on an iPhone, the page elsewhere
+    # with nothing to rate the button goes to New: the app on an iPhone whose app opens the link
+    # (known from the phone's last call), the page on any other device or with no phone on record
     to = unescape(heartbeat.split('href="https://okimono.example.test/open?')[1].split('"')[0])
-    for agent, lands in (("iPhone", "okimono://open?path=new"), ("Macintosh", "/new")):
+    app = "okimono://open?path=new"
+    for called, agent, lands in (
+        ("", "iPhone", "/new"),
+        ("0.4.10", "iPhone", "/new"),
+        ("0.4.11", "iPhone", app),
+        ("0.4.11", "Macintosh", "/new"),
+    ):
+        if called:
+            phone = {"user-agent": f"Okimono/{called} (4; iOS 27.2)"}
+            assert client.get("/api/v1/status", headers=phone).status_code == 200
         got = client.get(f"/open?{to}", headers={"user-agent": agent}, follow_redirects=False)
         assert got.headers["location"] == lands
 
@@ -1317,12 +1336,16 @@ def test_what_matches_the_likes_is_judged_before_the_cap_holds_the_rest(env, mon
     assert state["asked"] == ["Monsters Dragons"]
 
 
-def test_the_model_is_given_room_to_answer(monkeypatch):
+def test_the_model_is_given_room_to_answer(tmp_path, monkeypatch):
+    db = open_db(tmp_path / "t.db")
     room = []
     monkeypatch.setattr(judge.llm_cache, "ask", lambda *a, **k: room.append(a[4]))
     judge.listing(None, None, PROFILE, "Item", "Shop", [], None)
     judge.gallery(None, LLM("https://llm.example.test", "k", "m"), "Item", [b"x"])
-    assert room == [1500, 1500]
+    monkeypatch.setattr(judge.llm_cache, "key", lambda *a: "")
+    asked = ("Shop", "Item", b"x")
+    judge.same(db, LLM("https://llm.example.test", "k", "m"), asked, asked)
+    assert room == [1500, 1500, 1500]
 
 
 def test_a_mail_lists_the_franchises_named_first_in_their_order():
@@ -1357,8 +1380,156 @@ def test_the_same_picture_among_the_other_listings_is_one_card_and_no_question(p
     assert db.one("SELECT COUNT(*) n FROM listings WHERE mailed IS NOT NULL")["n"] == 2
 
 
+def test_a_statue_that_is_not_a_pick_is_one_card_too(pairs):
+    s, db, state = pairs
+    state["model"] = {KAIO: (False, 0, "not for you"), FNC: (False, 0, "not for you")}
+    sweep.run(db, s)  # two photos, so only the model can tell
+    assert subjects(state) == ["Okimono: 0 for you, 1 other new"]
+    assert len(state["questions"]) == 1 and mailed(db).count("Singularity") == 1
+    assert "\u00a3420.00" in mailed(db) and "\u00a3389.00" in mailed(db)
+
+
+def test_the_picks_are_asked_about_before_the_other_listings(pairs, monkeypatch):
+    _, db, state = pairs
+    state["shops"]["Kaioland"].insert(0, ("a", "Alpha Studio Robot", "\u00a31"))
+    state["shops"]["FNC"].insert(0, ("b", "Alpha Studio Robot Deluxe", "\u00a32"))
+    state["model"] = {
+        n: (False, 0, "") for n in ("Alpha Studio Robot", "Alpha Studio Robot Deluxe")
+    }
+    monkeypatch.setenv("OKIMONO_TWIN_CAP", "1")
+    sweep.run(db, config.load())
+    assert len(state["questions"]) == 1 and "Singularity" in state["questions"][0]
+
+
+def test_other_listings_do_not_crowd_a_pick_out_of_the_question(pairs):
+    s, db, state = pairs
+    state["shops"]["Kaioland"] = [(f"o{n}", KAIO, "\u00a31") for n in range(4)]
+    state["shops"]["FNC"].pop()
+    state["model"] = {KAIO: (False, 0, "not for you")}
+    sweep.run(db, s)  # four older listings with the pick's name, none a pick
+    state["model"], state["same"] = {}, {"same": False}
+    state["shops"]["Kaioland"].append(("k", KAIO + " Deluxe", "\u00a3420.00"))
+    state["shops"]["FNC"].append(("f", FNC, "\u00a3389.00"))
+    sweep.run(db, s)
+    assert sum('Deluxe"' in q for q in state["questions"]) == 1
+
+
+def test_a_statue_gives_the_reason_of_the_listing_that_made_it_a_pick(pairs):
+    s, db, state = pairs
+    state["model"] = {KAIO: (False, 1, "not a character you collect"), FNC: (False, 3, "for you")}
+    sweep.run(db, s)
+    assert subjects(state) == ["Okimono: 1 for you, 0 other new"]
+    assert "for you" in mailed(db) and "not a character you collect" not in mailed(db)
+    head = db.one("SELECT id FROM listings WHERE key = 'k'")["id"]
+    page = TestClient(create_app(s, db)).get(f"/listing/{head}").text
+    assert "not a character you collect" not in page
+
+
+def test_a_new_shop_of_a_mailed_pick_is_a_pick_in_the_mail_and_on_today(pairs):
+    s, db, state = pairs
+    f = state["shops"]["FNC"].pop()
+    sweep.run(db, s)
+    state["model"] = {FNC: (False, 0, "not for you")}
+    state["shops"]["FNC"].append(f)
+    state["shops"]["Kaioland"].append(("z", "Plain Thing", "\u00a37.00"))
+    profile.save(db, PROFILE | {"first": ["Singularity"]})
+    sweep.run(db, s)
+    assert subjects(state)[1:] == ["Okimono: 2 for you, 0 other new"]
+    html = mailed(db)  # and it keeps the place its franchise has
+    assert html.index("Singularity") < html.index("Plain Thing")
+
+
+def test_a_mail_does_not_give_a_shop_its_baseline(pairs):
+    s, db, _ = pairs
+    db.run("DELETE FROM seen_sources WHERE source = 'FNC'")
+    db.run("DELETE FROM seen WHERE source = 'FNC'")
+    prof = profile.load(db) | {"ratings": []}
+    items = [i for n, read in sweep.sources.jobs() for i in read() if i.name in (KAIO, FNC)]
+    for i, n in zip(items, ("Kaioland", "FNC")):
+        i.source = n
+    sweep.store(db, items)
+    sorted_ = sweep.judge_new(db, s, sweep.LLM(), prof, items)
+    sweep.one_per_statue(db, s, sweep.LLM(), sorted_, True)
+    assert sweep.deliver(db, s, sorted_, True) == "sent"
+    assert not sweep.seen.baselined(db, "FNC")
+    assert sweep.seen.fresh(db, "Kaioland", ["k"]) == []
+
+
+def test_a_held_listing_mailed_as_another_shop_of_a_pick_is_not_mailed_again(pairs, monkeypatch):
+    s, db, state = pairs
+    state["shops"]["FNC"].pop()
+    state["model"] = {KAIO: (False, 1, "not for you")}
+    state["mail"] = "failed: refused"
+    sweep.run(db, s)  # judged, but its mail failed, so it is still new
+    state["mail"] = "sent"
+    state["shops"]["FNC"].append(("f", KAIO + " Dragon", "\u00a3389.00"))
+    monkeypatch.setattr(
+        sweep.profile, "score", lambda name, *_: (int("Dragon" in name), [])
+    )  # the new pick is asked about first, and the cap holds the old one
+    monkeypatch.setenv("OKIMONO_JUDGE_CAP", "1")
+    sweep.run(db, config.load())
+    assert subjects(state) == ["Okimono: 1 for you, 0 other new"]
+    assert "\u00a3420.00" in mailed(db) and db.get(sweep.HELD, None) == []
+    sweep.run(db, s)
+    assert len(state["sent"]) == 1
+
+
+def test_a_listing_mailed_while_its_own_shop_was_down_is_not_mailed_again(pairs, monkeypatch):
+    s, db, state = pairs
+    f = state["shops"]["FNC"].pop()
+    state["model"] = {KAIO: (False, 1, "not for you")}
+    state["mail"] = "failed: refused"
+    sweep.run(db, s)
+    state["mail"] = "sent"
+    state["shops"]["FNC"].append(f)
+    jobs = sweep.sources.jobs
+    monkeypatch.setattr(sweep.sources, "jobs", lambda: [j for j in jobs() if j[0] == "FNC"])
+    sweep.run(db, s)  # a pick at the other shop takes it along
+    assert subjects(state) == ["Okimono: 1 for you, 0 other new"]
+    assert "\u00a3420.00" in mailed(db)
+    monkeypatch.setattr(sweep.sources, "jobs", jobs)
+    sweep.run(db, s)
+    assert len(state["sent"]) == 1
+
+
+def test_a_pair_of_picks_is_asked_about_before_a_mixed_pair(pairs, monkeypatch):
+    s, db, state = pairs
+    old, pick = "Alpha Studio Robot", "Alpha Studio Robot Deluxe"
+    new = state["shops"]["FNC"].pop(), state["shops"]["Kaioland"].pop()
+    state["shops"]["FNC"].append(("o", old, "\u00a31"))
+    state["model"] = {old: (False, 0, "")}
+    sweep.run(db, s)
+    state["shops"]["Kaioland"] += [("a", pick, "\u00a32"), new[1]]
+    state["shops"]["FNC"].append(new[0])
+    monkeypatch.setenv("OKIMONO_TWIN_CAP", "1")
+    sweep.run(db, config.load())
+    assert len(state["questions"]) == 1 and "Singularity" in state["questions"][0]
+
+
+def test_a_mail_carries_no_shop_status_and_the_runs_page_says_what_is_held(env, monkeypatch):
+    s, db, state = env
+    sent = []
+    monkeypatch.setattr(sweep.mail, "send", lambda *a: sent.append(a[5] + a[6]) or "sent")
+    sweep.run(db, s)
+    state["shop"] = ["1", "2", "3", "4"]
+    state["model"] = {"Item 4": None}
+    sweep.run(db, s)
+    said = "The model did not answer for 1 new listing(s)"
+    assert "Item 3" in sent[0] and said not in sent[0] and "Shop: " not in sent[0]
+    client = TestClient(create_app(s, db))
+    assert said in client.get("/runs").text
+    state["model"] = {}
+    sweep.run(db, s)
+    assert said not in client.get("/runs").text
+
+
+def test_the_model_is_told_to_write_to_him_as_you():
+    assert 'in the second person ("a character you collect"): never "he"' in judge.JUDGE
+
+
 def test_twins_links_other_listings_already_stored_by_photo_alone(pairs):
     s, db, state = pairs
+    state["same"] = None  # the model was down during the sweep
     state["model"] = {KAIO: (False, 1, "not his character"), FNC: (False, 1, "not his")}
     sweep.run(db, s)
     assert subjects(state) == ["Okimono: 0 for you, 2 other new"]
@@ -1369,7 +1540,8 @@ def test_twins_links_other_listings_already_stored_by_photo_alone(pairs):
         k,
         f,
     )
-    assert sweep.pair_up(db, s, 10) == "twins: 1 linked" and state["questions"] == []
+    asked = len(state["questions"])
+    assert sweep.pair_up(db, s, 10) == "twins: 1 linked" and len(state["questions"]) == asked
 
 
 def test_the_photo_saved_is_the_one_without_white_bars(env, monkeypatch):
