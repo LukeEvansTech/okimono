@@ -765,8 +765,6 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
         if not sample:
             again = recheck(db, s, model, prof, known, s.judge_cap - sorted_["asked"])
         one_per_statue(db, s, model, sorted_, not sample)
-        if not sample:
-            db.put(HELD, held_notes(sorted_))
         if sorted_["picks"] or sorted_["rest"]:
             result = deliver(db, s, sorted_, notify_on)
         elif (sorted_["unanswered"] or again[1]) and not (sorted_["answered"] or again[0]):
@@ -775,9 +773,15 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
             # With no shop read there is no saying that nothing is new; that has its own alert.
             result = heartbeat(db, s) if notify_on and read else "nothing new"
         held: dict[str, set[str]] = {}
+        # A listing can go as another shop of a statue in this mail though it was held, or its own
+        # shop was not read: it went, so it is not news again.
+        ids = db.get(LAST_MAIL, {})["ids"] if result == "sent" else []
+        went = [db.one("SELECT source, key FROM listings WHERE id = ?", i) for i in ids]
+        gone = {(r["source"], r["key"]) for r in went}
+        sorted_["over"] -= len(gone & set(sorted_["held"]))
+        if not sample:
+            db.put(HELD, held_notes(sorted_))
         for source, key in sorted_["held"]:
-            if result == "sent" and db.one(BY_KEY, source, key)["mailed"]:
-                continue  # it went after all, as another shop of a statue in this mail
             held.setdefault(source, set()).add(key)
         for name, keys in read.items():
             if sample:
@@ -790,6 +794,8 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
             elif result in ("sent", "nothing new") or result.startswith("failed: the model"):
                 # What was mailed, hidden or already known is done with; what is held is not.
                 seen.commit(db, name, [k for k in keys if k not in held.get(name, set())])
+        for name in {source for source, _ in gone}:
+            seen.commit(db, name, [key for source, key in gone if source == name])
         log.info("sweep %s: %s, model calls %s", run_id, result, model.usage.calls)
         # A sweep that read no shop says so, once until one works; a quiet run says nothing.
         runs.finish(db, run_id, alerts=result, common=s.common if notify_on else None, noun="sweep")

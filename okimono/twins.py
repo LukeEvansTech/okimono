@@ -257,40 +257,46 @@ def group(
     linked = sum(by_photo(db, r, pool) for r in mail)
     if not model.on:
         return linked
-    for r in mail:
-        # Picks and the rest have their own places, so neither crowds the other out.
-        near_by = [p for p in pool if p["source"] != r["source"] and p["photo"]]
-        close = [
-            i
-            for pick in (True, False)
-            for i in candidates(
-                r["name"], [(p["id"], p["name"]) for p in near_by if (p["liked"] >= 2) == pick]
+    # Picks and the rest have their own candidates, so neither crowds the other out, and a pair
+    # of picks is asked about before any other pair.
+    pairs = [
+        (r, shown[i])
+        for r in mail
+        for pick in (True, False)
+        for i in candidates(
+            r["name"],
+            [
+                (p["id"], p["name"])
+                for p in pool
+                if p["source"] != r["source"] and p["photo"] and (p["liked"] >= 2) == pick
+            ],
+        )
+    ]
+    pairs.sort(key=lambda x: -sum(p["liked"] >= 2 for p in x))
+    for r, p in pairs:
+        mine = db.one("SELECT id, twin_of FROM listings WHERE id = ?", r["id"])
+        theirs = db.one("SELECT id, twin_of FROM listings WHERE id = ?", p["id"])
+        if head(mine) == head(theirs) or frozenset((r["id"], p["id"])) in asked:
+            continue
+        asked.add(frozenset((r["id"], p["id"])))
+        if not capped and (cap <= 0 or failures >= MAX_FAILURES):
+            log.warning(
+                "twins: no more same-statue questions this pass (%s)",
+                "cap reached" if cap <= 0 else f"{failures} failed calls in a row",
             )
-        ]
-        for p in (shown[i] for i in close):
-            mine = db.one("SELECT id, twin_of FROM listings WHERE id = ?", r["id"])
-            theirs = db.one("SELECT id, twin_of FROM listings WHERE id = ?", p["id"])
-            if head(mine) == head(theirs) or frozenset((r["id"], p["id"])) in asked:
-                continue
-            asked.add(frozenset((r["id"], p["id"])))
-            if not capped and (cap <= 0 or failures >= MAX_FAILURES):
-                log.warning(
-                    "twins: no more same-statue questions this pass (%s)",
-                    "cap reached" if cap <= 0 else f"{failures} failed calls in a row",
-                )
-                capped = True  # no new questions; photos and stored answers still count
-            same, attempted, failed = judge.same(
-                db,
-                model,
-                (r["source"], r["name"], jpeg(s, r)),
-                (p["source"], p["name"], jpeg(s, p)),
-                fresh=not capped,
-            )
-            cap -= attempted  # a call that timed out counts: the library counts only answers
-            failures = (failures + 1) if failed else (0 if attempted else failures)
-            if same:
-                link(db, mine, theirs, "model")
-                linked += 1
+            capped = True  # no new questions; photos and stored answers still count
+        same, attempted, failed = judge.same(
+            db,
+            model,
+            (r["source"], r["name"], jpeg(s, r)),
+            (p["source"], p["name"], jpeg(s, p)),
+            fresh=not capped,
+        )
+        cap -= attempted  # a call that timed out counts: the library counts only answers
+        failures = (failures + 1) if failed else (0 if attempted else failures)
+        if same:
+            link(db, mine, theirs, "model")
+            linked += 1
     return linked
 
 

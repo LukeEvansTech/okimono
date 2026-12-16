@@ -1436,9 +1436,41 @@ def test_a_held_listing_mailed_as_another_shop_of_a_pick_is_not_mailed_again(pai
     monkeypatch.setenv("OKIMONO_JUDGE_CAP", "1")
     sweep.run(db, config.load())
     assert subjects(state) == ["Okimono: 1 for you, 0 other new"]
-    assert "\u00a3420.00" in mailed(db)
+    assert "\u00a3420.00" in mailed(db) and db.get(sweep.HELD, None) == []
     sweep.run(db, s)
     assert len(state["sent"]) == 1
+
+
+def test_a_listing_mailed_while_its_own_shop_was_down_is_not_mailed_again(pairs, monkeypatch):
+    s, db, state = pairs
+    f = state["shops"]["FNC"].pop()
+    state["model"] = {KAIO: (False, 1, "not for you")}
+    state["mail"] = "failed: refused"
+    sweep.run(db, s)
+    state["mail"] = "sent"
+    state["shops"]["FNC"].append(f)
+    jobs = sweep.sources.jobs
+    monkeypatch.setattr(sweep.sources, "jobs", lambda: [j for j in jobs() if j[0] == "FNC"])
+    sweep.run(db, s)  # a pick at the other shop takes it along
+    assert subjects(state) == ["Okimono: 1 for you, 0 other new"]
+    assert "\u00a3420.00" in mailed(db)
+    monkeypatch.setattr(sweep.sources, "jobs", jobs)
+    sweep.run(db, s)
+    assert len(state["sent"]) == 1
+
+
+def test_a_pair_of_picks_is_asked_about_before_a_mixed_pair(pairs, monkeypatch):
+    s, db, state = pairs
+    old, pick = "Alpha Studio Robot", "Alpha Studio Robot Deluxe"
+    new = state["shops"]["FNC"].pop(), state["shops"]["Kaioland"].pop()
+    state["shops"]["FNC"].append(("o", old, "\u00a31"))
+    state["model"] = {old: (False, 0, "")}
+    sweep.run(db, s)
+    state["shops"]["Kaioland"] += [("a", pick, "\u00a32"), new[1]]
+    state["shops"]["FNC"].append(new[0])
+    monkeypatch.setenv("OKIMONO_TWIN_CAP", "1")
+    sweep.run(db, config.load())
+    assert len(state["questions"]) == 1 and "Singularity" in state["questions"][0]
 
 
 def test_a_mail_carries_no_shop_status_and_the_runs_page_says_what_is_held(env, monkeypatch):
