@@ -88,8 +88,8 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
   question; otherwise a name match plus the model's yes on both
   photos. Every listing in the mail is compared, the picks first, so a pair that is not for Luke
   is still one card. No photo, no model or no answer means not the same: both are shown. A group shows
-  only its judged, undropped members, and a listing joining a statue already mailed is marked
-  handled, not mailed. Picks are compared for `RECENT_DAYS` after they were first seen, whether
+  only its judged, undropped members, and a new shop's listing of a statue already mailed is
+  mailed, as a pick when the statue is one: a new shop is a new chance to buy it. Picks are compared for `RECENT_DAYS` after they were first seen, whether
   or not the shop's latest read still shows them. The sweep and the backlog group before they
   mail. `OKIMONO_TWIN_CAP` bounds the questions, counting every call tried (a timeout too); it and
   three failed calls in a row end the new questions for the pass, and photo matches and stored
