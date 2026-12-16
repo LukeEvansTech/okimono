@@ -89,12 +89,13 @@ in it.
 {pair}
 
 Are they the same statue: the same design of the same character from the same maker?
-- Still the same: another price, name wording, photo angle or size; a standard and a deluxe
+- Still the same: another price, name wording or photo angle; a standard and a deluxe
   edition of one design (a larger base, a backdrop, an extra bust or head); a photo showing
   several versions of it side by side; a grey prototype and the painted piece; one poseable
   figure in two poses.
-- Not the same: a different maker; another design, outfit or scene of the character; a larger
-  set that also holds the character.
+- Not the same: names that give two different makers, unless both photos are one picture;
+  another design, outfit or scene of the character; two sizes sold apart, where each name gives
+  its own (1/2 scale and life-size); a larger set that also holds the character.
 When unsure, false.
 
 Reply with: {{"same": false}}
