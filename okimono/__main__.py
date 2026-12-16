@@ -6,7 +6,7 @@ python -m okimono push-test                     # one test alert to every regist
 python -m okimono resend                        # the last mail again, as it looks now; writes nothing
 python -m okimono sweep --sample N              # judge the N newest per shop; no mail, nothing marked
 python -m okimono backlog [--cap N] [--no-notify]  # judge what a baseline stored; mail the picks
-python -m okimono twins [--cap N]               # link stored picks that are the same statue
+python -m okimono twins [--cap N]               # link stored listings that are the same statue
 python -m okimono load collection|profile FILE  # replace the collection or the likes from JSON
 """
 
@@ -116,7 +116,6 @@ def resend(db: DB, s: config.Settings) -> int:
         s,
         picks,
         rest,
-        [],
         [],
         subject,
         heading,

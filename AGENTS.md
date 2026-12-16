@@ -41,7 +41,7 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
 - **A refused source may be worked around** (owner's decision, 2026-12-13):
   a browser's handshake or User-Agent, a rendered browser, proxy rotation and captcha solving
   are all allowed for a source that refuses a plain fetch. Use the lightest one that works. A
-  source that stays blocked is recorded as failed and shown in coverage.
+  source that stays blocked is recorded as failed and shown on the Runs page.
 - **Every scheduled pipeline has two alerts.** The cluster alerts on the age of its last success,
   not on errors or liveness. The app itself sends `Problem: the sweep crashed` when a sweep
   raises and a quiet `Problem: the sweep failed` when every shop failed, once until a sweep
@@ -72,6 +72,8 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
 - **The phone's New badge counts what was not looked at.** `listings.seen` holds when the phone
   first reported a listing (`POST /api/v1/new/seen`); a statue counts as unseen only while none of
   its listings was seen and it has no rating, and looking removes nothing from New.
+- **The mail does not report on the sweep.** No shop status, nothing about the model or what is
+  held over: the Runs page has the shops per run and, from `sweep.HELD`, what the last sweep held.
 - **Photos lose the white bars shops pad them with.** `sweep.unbar(name, img_dir)` returns the
   stored name, or a new copy with equal white side bars cut (top and bottom ones painted black
   on a landscape, as the phone crops to 4:5); a name is a hash of the content, so pixels never
@@ -83,7 +85,8 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
   (`photo_hash`, a difference hash, at most `MAX_BITS` apart; one shared by more than four
   listings of any kind, picks or not, is a placeholder and links nothing) links with no
   question; otherwise a name match plus the model's yes on both
-  photos. No photo, no model or no answer means not the same: both are shown. A group shows
+  photos. Every listing in the mail is compared, the picks first, so a pair that is not for Luke
+  is still one card. No photo, no model or no answer means not the same: both are shown. A group shows
   only its judged, undropped members, and a listing joining a statue already mailed is marked
   handled, not mailed. Picks are compared for `RECENT_DAYS` after they were first seen, whether
   or not the shop's latest read still shows them. The sweep and the backlog group before they

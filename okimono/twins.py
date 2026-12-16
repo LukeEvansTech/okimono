@@ -243,30 +243,23 @@ def by_photo(db: DB, r: dict, pool: list[dict]) -> int:
 def group(
     db: DB, s: Settings, model: LLM, picks: list[dict], cap: int, others: list[dict] | None = None
 ) -> int:
-    """Link each of ``picks`` to the other shops' listings it is the same statue as: first
-    the same photo (no question), then a similar name the model confirms from both photos.
-    At most ``cap`` questions reach the model (an answer already stored costs none); once it
-    is reached only photo matches and stored answers are applied. ``others``, the listings
-    that are not picks, are linked by photo alone: the model is not asked about what he would
-    not buy. Returns the number of links made."""
+    """Link each of ``picks``, then each of ``others`` (the listings that are not picks), to
+    the other shops' listings it is the same statue as: first the same photo (no question),
+    then a similar name the model confirms from both photos. At most ``cap`` questions reach
+    the model, the picks' first (an answer already stored costs none); once it is reached only
+    photo matches and stored answers are applied. Returns the number of links made."""
     backfill(db, s, 1_000_000)  # every listing with a photo counts towards a placeholder
     unlink_placeholders(db)
-    pool, asked, linked, capped, failures = recent(db), set(), 0, False, 0
-    # A photo is compared with every shown listing; the model is asked only about picks.
     shown = {r["id"]: r for r in recent(db, 0)}
-    everything = list(shown.values())
-    for other in others or []:
-        if other["id"] in shown:
-            linked += by_photo(db, shown[other["id"]], everything)
-    for pick in picks:
-        r = next((p for p in pool if p["id"] == pick["id"]), None)
-        if r is None:
-            continue
-        linked += by_photo(db, r, everything)
+    pool, asked, capped, failures = list(shown.values()), set(), False, 0
+    mail = [shown[r["id"]] for r in picks + (others or []) if r["id"] in shown]
+    # Every photo first: a pair it links needs no question.
+    linked = sum(by_photo(db, r, pool) for r in mail)
+    for r in mail:
         close = candidates(
             r["name"], [(p["id"], p["name"]) for p in pool if p["source"] != r["source"]]
         )
-        for p in (p for p in pool if p["id"] in close):
+        for p in (shown[i] for i in close):
             mine = db.one("SELECT id, twin_of FROM listings WHERE id = ?", r["id"])
             theirs = db.one("SELECT id, twin_of FROM listings WHERE id = ?", p["id"])
             if head(mine) == head(theirs) or frozenset((r["id"], p["id"])) in asked:

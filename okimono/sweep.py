@@ -37,6 +37,7 @@ HASH_PER_SWEEP = 300
 PAGE_DROP = "hidden: a photo on its page"
 HEARTBEAT = "heartbeat_week"
 LAST_MAIL = "last_mail"
+HELD = "held_notes"
 
 
 def today(timezone: str) -> dt.datetime:
@@ -396,7 +397,8 @@ def recheck(
     return answered, unanswered
 
 
-def notes_for(sorted_: dict) -> list[str]:
+def held_notes(sorted_: dict) -> list[str]:
+    """What the last sweep left for the next one, for the Runs page; a mail does not say it."""
     out = []
     if sorted_["unanswered"]:
         out.append(
@@ -405,7 +407,7 @@ def notes_for(sorted_: dict) -> list[str]:
         )
     if sorted_["over"]:
         out.append(f"{sorted_['over']} more new listing(s) are held over to the next sweep.")
-    return out + sorted_.get("notes", [])
+    return out
 
 
 # Where a Good or Bad pressed in a mail sent before 2026-12-15 is recorded. No new mail links
@@ -425,7 +427,6 @@ def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     s: Settings,
     picks: list,
     rest: list,
-    cover: list,
     notes: list,
     subject: str,
     heading: str,
@@ -443,7 +444,6 @@ def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     ctx = {
         "picks": picks,
         "rest": rest,
-        "coverage": cover,
         "notes": notes,
         "title": subject,
         "heading": heading,
@@ -471,14 +471,12 @@ def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
             for r in picks + rest
             for m in r.get("shops", [r])
         ]
-        + [""]
-        + notes
-        + cover
+        + ["", *notes]
     )
     return html, text, photos, web
 
 
-def deliver(db: DB, s: Settings, run_id: int, sorted_: dict, send: bool) -> str:
+def deliver(db: DB, s: Settings, sorted_: dict, send: bool) -> str:
     """Mail the picks and the rest; 'sent', 'off' or 'failed: <reason>'."""
     c = s.common
     # A listing's own page may have dropped it while this sweep was judging.
@@ -501,8 +499,7 @@ def deliver(db: DB, s: Settings, run_id: int, sorted_: dict, send: bool) -> str:
         s,
         picks,
         rest,
-        runs.coverage(db, run_id),
-        notes_for(sorted_),
+        sorted_.get("notes", []),
         subject,
         f"{len(picks)} for you, {len(rest)} other new",
         rate=rate_link(db, s, picks, rest),
@@ -558,7 +555,7 @@ def deliver(db: DB, s: Settings, run_id: int, sorted_: dict, send: bool) -> str:
     return result
 
 
-def heartbeat(db: DB, s: Settings, run_id: int, notes: list[str]) -> str:
+def heartbeat(db: DB, s: Settings) -> str:
     """On a Monday with nothing to show, one short mail a week says the watch still runs."""
     c = s.common
     day = today(c.timezone)
@@ -566,9 +563,8 @@ def heartbeat(db: DB, s: Settings, run_id: int, notes: list[str]) -> str:
     if not c.mail_on or day.weekday() != 0 or db.get(HEARTBEAT, "") == week:
         return "nothing new"
     subject = f"Okimono: nothing new, still running ({day:%d %b})"
-    cover = runs.coverage(db, run_id)
     html, text, photos, _ = render(
-        s, [], [], cover, notes, subject, "Nothing new", "The watch is still running."
+        s, [], [], [], subject, "Nothing new", "The watch is still running."
     )
     result = mail.send(
         c.smtp_host,
@@ -680,7 +676,7 @@ def _backlog(db: DB, s: Settings, cap: int, notify_on: bool) -> str:
             break
         picks = twins.settle(db, owed)
         sorted_ = {"picks": picks, "rest": [], "unanswered": 0, "over": 0, "notes": [note]}
-        mails.append(deliver(db, s, 0, sorted_, notify_on))
+        mails.append(deliver(db, s, sorted_, notify_on))
         if mails[-1] != "sent":
             break
     out = f"backlog: {answered} judged, {left} left, mail {', '.join(mails) or 'none'}"
@@ -691,7 +687,7 @@ def _backlog(db: DB, s: Settings, cap: int, notify_on: bool) -> str:
 
 
 def pair_up(db: DB, s: Settings, cap: int) -> str:
-    """Link the stored picks that two shops list as the same statue, up to ``cap`` model
+    """Link the stored listings that two shops list as the same statue, up to ``cap`` model
     calls. Returns a summary."""
     with runs.only(db) as mine:
         if not mine:
@@ -768,12 +764,14 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
         if not sample:
             again = recheck(db, s, model, prof, known, s.judge_cap - sorted_["asked"])
         one_per_statue(db, s, model, sorted_, not sample)
+        if not sample:
+            db.put(HELD, held_notes(sorted_))
         if sorted_["picks"] or sorted_["rest"]:
-            result = deliver(db, s, run_id, sorted_, notify_on)
+            result = deliver(db, s, sorted_, notify_on)
         elif (sorted_["unanswered"] or again[1]) and not (sorted_["answered"] or again[0]):
             result = "failed: the model did not answer"
         else:
-            result = heartbeat(db, s, run_id, notes_for(sorted_)) if notify_on else "nothing new"
+            result = heartbeat(db, s) if notify_on else "nothing new"
         held: dict[str, set[str]] = {}
         for source, key in sorted_["held"]:
             held.setdefault(source, set()).add(key)

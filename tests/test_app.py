@@ -720,7 +720,7 @@ def test_pages_mail_and_alert_follow_the_shared_design(env, monkeypatch):
     path = unescape(mail[rate:].split('"')[1]).removeprefix("https://okimono.example.test")
     rating = client.get(path).text
     assert "Turtle statue" in rating and 'value="good"' in rating and 'value="bad"' in rating
-    heartbeat = sweep.render(s, [], [], [], [], "Okimono: nothing new", "Nothing new")[0]
+    heartbeat = sweep.render(s, [], [], [], "Okimono: nothing new", "Nothing new")[0]
     assert "Open Okimono" in heartbeat and "/mail" not in heartbeat and "/today" not in heartbeat
     # with nothing to rate the button goes to New: the app on an iPhone, the page elsewhere
     to = unescape(heartbeat.split('href="https://okimono.example.test/open?')[1].split('"')[0])
@@ -1317,12 +1317,16 @@ def test_what_matches_the_likes_is_judged_before_the_cap_holds_the_rest(env, mon
     assert state["asked"] == ["Monsters Dragons"]
 
 
-def test_the_model_is_given_room_to_answer(monkeypatch):
+def test_the_model_is_given_room_to_answer(tmp_path, monkeypatch):
+    db = open_db(tmp_path / "t.db")
     room = []
     monkeypatch.setattr(judge.llm_cache, "ask", lambda *a, **k: room.append(a[4]))
     judge.listing(None, None, PROFILE, "Item", "Shop", [], None)
     judge.gallery(None, LLM("https://llm.example.test", "k", "m"), "Item", [b"x"])
-    assert room == [1500, 1500]
+    monkeypatch.setattr(judge.llm_cache, "key", lambda *a: "")
+    asked = ("Shop", "Item", b"x")
+    judge.same(db, LLM("https://llm.example.test", "k", "m"), asked, asked)
+    assert room == [1500, 1500, 1500]
 
 
 def test_a_mail_lists_the_franchises_named_first_in_their_order():
@@ -1357,8 +1361,51 @@ def test_the_same_picture_among_the_other_listings_is_one_card_and_no_question(p
     assert db.one("SELECT COUNT(*) n FROM listings WHERE mailed IS NOT NULL")["n"] == 2
 
 
+def test_a_statue_that_is_not_a_pick_is_one_card_too(pairs):
+    s, db, state = pairs
+    state["model"] = {KAIO: (False, 0, "not for you"), FNC: (False, 0, "not for you")}
+    sweep.run(db, s)  # two photos, so only the model can tell
+    assert subjects(state) == ["Okimono: 0 for you, 1 other new"]
+    assert len(state["questions"]) == 1 and mailed(db).count("Singularity") == 1
+    assert "\u00a3420.00" in mailed(db) and "\u00a3389.00" in mailed(db)
+
+
+def test_the_picks_are_asked_about_before_the_other_listings(pairs, monkeypatch):
+    _, db, state = pairs
+    state["shops"]["Kaioland"].insert(0, ("a", "Alpha Studio Robot", "\u00a31"))
+    state["shops"]["FNC"].insert(0, ("b", "Alpha Studio Robot Deluxe", "\u00a32"))
+    state["model"] = {
+        n: (False, 0, "") for n in ("Alpha Studio Robot", "Alpha Studio Robot Deluxe")
+    }
+    monkeypatch.setenv("OKIMONO_TWIN_CAP", "1")
+    sweep.run(db, config.load())
+    assert len(state["questions"]) == 1 and "Singularity" in state["questions"][0]
+
+
+def test_a_mail_carries_no_shop_status_and_the_runs_page_says_what_is_held(env, monkeypatch):
+    s, db, state = env
+    sent = []
+    monkeypatch.setattr(sweep.mail, "send", lambda *a: sent.append(a[5] + a[6]) or "sent")
+    sweep.run(db, s)
+    state["shop"] = ["1", "2", "3", "4"]
+    state["model"] = {"Item 4": None}
+    sweep.run(db, s)
+    said = "The model did not answer for 1 new listing(s)"
+    assert "Item 3" in sent[0] and said not in sent[0] and "Shop: " not in sent[0]
+    client = TestClient(create_app(s, db))
+    assert said in client.get("/runs").text
+    state["model"] = {}
+    sweep.run(db, s)
+    assert said not in client.get("/runs").text
+
+
+def test_the_model_is_told_to_write_to_him_as_you():
+    assert 'in the second person ("a character you collect"): never "he"' in judge.JUDGE
+
+
 def test_twins_links_other_listings_already_stored_by_photo_alone(pairs):
     s, db, state = pairs
+    state["same"] = None  # the model was down during the sweep
     state["model"] = {KAIO: (False, 1, "not his character"), FNC: (False, 1, "not his")}
     sweep.run(db, s)
     assert subjects(state) == ["Okimono: 0 for you, 2 other new"]
@@ -1369,7 +1416,8 @@ def test_twins_links_other_listings_already_stored_by_photo_alone(pairs):
         k,
         f,
     )
-    assert sweep.pair_up(db, s, 10) == "twins: 1 linked" and state["questions"] == []
+    asked = len(state["questions"])
+    assert sweep.pair_up(db, s, 10) == "twins: 1 linked" and len(state["questions"]) == asked
 
 
 def test_the_photo_saved_is_the_one_without_white_bars(env, monkeypatch):

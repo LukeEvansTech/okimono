@@ -18,5 +18,5 @@
   {% endfor %}
   {{ m.grid(d, items) }}
   {% endif %}
-  {{ m.end(d, coverage, web[0], web[1]) }}
+  {{ m.end(d, web=web[0], label=web[1]) }}
 {% endcall %}

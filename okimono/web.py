@@ -295,6 +295,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     def runs_context(_request: Request) -> dict:
         return base("runs") | {
             "last_mail": sweep.last_mail(db),
+            "held": db.get(sweep.HELD, []),
             "stored": {
                 "collection": db.one("SELECT COUNT(*) n FROM collection")["n"],
                 "listings": db.one("SELECT COUNT(*) n FROM listings")["n"],

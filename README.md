@@ -6,12 +6,12 @@ My statue and garage-kit collection, and a daily watch for new listings I might 
   chase. The records are built outside the app and loaded as one file; they live in the app's
   database, never in this repository.
 - **New**: listings the shops added, judged against my likes by a model. A daily email carries
-  the picks with photos and a coverage line per shop; a day with nothing to show is silent, and
+  the picks with photos; what each shop answered is on the Runs page. A day with nothing to show is silent, and
   a Monday with nothing says the watch still runs.
 - **One card per statue**: when two shops list the same statue, even under different names, it
   is shown and mailed once, with every shop's price and link. The same photo in two shops is
   enough; otherwise a similar name and the model, looking at both photos, decide. If it
-  cannot say, both are shown. `python -m okimono twins` links the picks already stored.
+  cannot say, both are shown. `python -m okimono twins` links the listings already stored.
 - **Ratings**: every listing can be rated Good, or Bad with or without a reason. A listing rated Bad leaves New and Today. The email opens with
   one button, Open in Okimono: a page holding its listings, where each can be rated Good or Bad
   (a second press takes it off), or the same list in the app on an iPhone. The model reads the latest ratings as examples when it
@@ -36,7 +36,7 @@ python -m okimono load profile profile.json
 python -m okimono sweep --sample 4    # judge the 4 newest per shop: no mail, nothing marked seen
 python -m okimono sweep               # the first one is the baseline: stored, none of it announced
 python -m okimono backlog --cap 400   # judge what the baseline stored; mail only the picks
-python -m okimono twins --cap 40     # link stored picks that two shops list as one statue
+python -m okimono twins --cap 40     # link stored listings that two shops list as one statue
 python -m okimono push-test          # one test alert to every phone registered for alerts
 python -m okimono serve
 ```
