@@ -1,6 +1,5 @@
 """The Runs page and its Run now button: the shared page with the mail column and Load data."""
 
-import os
 import time
 
 import pytest
@@ -28,9 +27,6 @@ def fake_run(started):
 
 @pytest.fixture
 def made(tmp_path, monkeypatch):
-    for name in list(os.environ):
-        if name.startswith("OKIMONO_") or name in ("APP_VERSION", "APPRISE_URLS"):
-            monkeypatch.delenv(name)
     monkeypatch.setenv("OKIMONO_DATA", str(tmp_path))
     s = config.load()
     db = open_db(s.common.db_path)

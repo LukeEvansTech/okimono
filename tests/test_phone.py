@@ -3,7 +3,6 @@ phone app decodes copies of the same files. Every name, shop and price here is m
 
 import datetime as dt
 import json
-import os
 import re
 import sqlite3
 import threading
@@ -77,9 +76,6 @@ def fake_run(started):
 
 @pytest.fixture
 def made(tmp_path, monkeypatch):
-    for name in list(os.environ):
-        if name.startswith("OKIMONO_") or name in ("APP_VERSION", "APPRISE_URLS"):
-            monkeypatch.delenv(name)
     monkeypatch.setenv("OKIMONO_DATA", str(tmp_path))
     monkeypatch.setattr(phone.scheduler, "next_time", lambda *a: NEXT)
     s = config.load()
