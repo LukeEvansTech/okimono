@@ -172,7 +172,7 @@ def listing(db: DB, s: Settings, listing_id: int, wait: bool = True) -> dict | N
     if not cards or not votes.shown(db, listing_id):
         return None
     return {
-        "r": r,
+        "r": dict(r) | {k: cards[0][k] for k in ("liked", "reason")},  # the statue's, as its card
         "vote": votes.of(db, [held := rated_id(db, listing_id)]).get(held),
         "shops": cards[0]["shops"],
         "photos": detail.get("photos") or ([r["photo"]] if r["photo"] else []),

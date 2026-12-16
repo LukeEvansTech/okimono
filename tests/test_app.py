@@ -1420,6 +1420,35 @@ def test_a_statue_gives_the_reason_of_the_listing_that_made_it_a_pick(pairs):
     sweep.run(db, s)
     assert subjects(state) == ["Okimono: 1 for you, 0 other new"]
     assert "for you" in mailed(db) and "not a character you collect" not in mailed(db)
+    head = db.one("SELECT id FROM listings WHERE key = 'k'")["id"]
+    page = TestClient(create_app(s, db)).get(f"/listing/{head}").text
+    assert "not a character you collect" not in page
+
+
+def test_a_new_shop_of_a_mailed_pick_is_a_pick_in_the_mail_and_on_today(pairs):
+    s, db, state = pairs
+    f = state["shops"]["FNC"].pop()
+    sweep.run(db, s)
+    state["model"] = {FNC: (False, 0, "not for you")}
+    state["shops"]["FNC"].append(f)
+    sweep.run(db, s)
+    assert subjects(state) == ["Okimono: 1 for you, 0 other new"] * 2
+
+
+def test_a_mail_does_not_give_a_shop_its_baseline(pairs):
+    s, db, _ = pairs
+    db.run("DELETE FROM seen_sources WHERE source = 'FNC'")
+    db.run("DELETE FROM seen WHERE source = 'FNC'")
+    prof = profile.load(db) | {"ratings": []}
+    items = [i for n, read in sweep.sources.jobs() for i in read() if i.name in (KAIO, FNC)]
+    for i, n in zip(items, ("Kaioland", "FNC")):
+        i.source = n
+    sweep.store(db, items)
+    sorted_ = sweep.judge_new(db, s, sweep.LLM(), prof, items)
+    sweep.one_per_statue(db, s, sweep.LLM(), sorted_, True)
+    assert sweep.deliver(db, s, sorted_, True) == "sent"
+    assert not sweep.seen.baselined(db, "FNC")
+    assert sweep.seen.fresh(db, "Kaioland", ["k"]) == []
 
 
 def test_a_held_listing_mailed_as_another_shop_of_a_pick_is_not_mailed_again(pairs, monkeypatch):

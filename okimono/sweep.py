@@ -281,15 +281,14 @@ def fill_detail(db: DB, s: Settings, model: LLM, listing: dict) -> dict:
 
 def judge_new(db: DB, s: Settings, model: LLM, prof: dict, new: list[collect.Item]) -> dict:
     """Sort this sweep's new listings. Returns the listing rows under ``picks`` and ``rest``,
-    and under ``held`` the (shop, key) pairs to leave unseen: over a cap, or not answered by
-    the model. ``one_per_statue`` then reduces the picks."""
+    and under ``over`` and ``unanswered`` the (shop, key) pairs to leave unseen: over a cap, or
+    not answered by the model. ``one_per_statue`` then reduces the picks."""
     out: dict = {
         "picks": [],
         "rest": [],
-        "held": [],
         "hidden": 0,
-        "unanswered": 0,
-        "over": 0,
+        "unanswered": [],
+        "over": [],
     }
     out.update(answered=0, asked=0)
     # What matches his likes is asked about first, so the cap holds over the rest instead.
@@ -303,15 +302,13 @@ def judge_new(db: DB, s: Settings, model: LLM, prof: dict, new: list[collect.Ite
             out["hidden"] += 1
             continue
         if out["asked"] >= s.judge_cap:
-            out["held"].append((i.source, i.key))
-            out["over"] += 1
+            out["over"].append((i.source, i.key))
             continue
         got, name = ask(db, s, model, prof, r, i)
         # A photo that would not download cost no model call, so it uses none of the cap.
         out["asked"] += not (got is None and r["image"] and not name)
         if got is None:
-            out["held"].append((i.source, i.key))
-            out["unanswered"] += 1
+            out["unanswered"].append((i.source, i.key))
             continue
         dropped, liked, reason = got
         out["answered"] += 1
@@ -331,6 +328,11 @@ def one_per_statue(db: DB, s: Settings, model: LLM, out: dict, pair: bool) -> No
     one of its listings unseen, so it is not lost if its representative is dropped later."""
     if pair:  # also with no pick: a new photo can make an old link a placeholder's
         twins.group(db, s, model, out["picks"], s.twin_cap, out["rest"])
+        # A shop's listing of a statue that is a pick elsewhere is a pick, as New and Today have it.
+        for r in list(out["rest"]):
+            if any(card["liked"] >= 2 for card in twins.cards(db, [r])):
+                out["rest"].remove(r)
+                out["picks"].append(r)
         # One listing per statue over the whole mail: a pick stands for its statue before any
         # other listing of it does.
         kept = {id(r) for r in twins.settle(db, out["picks"] + out["rest"])}
@@ -339,9 +341,7 @@ def one_per_statue(db: DB, s: Settings, model: LLM, out: dict, pair: bool) -> No
     # One mail carries only so many. The rest stay new, so the next sweep's mail has them.
     for kind, most in (("picks", MAX_PICKS), ("rest", MAX_REST)):
         for r in out[kind][most:]:
-            keys = [(r["source"], r["key"]), *r.get("also", [])]
-            out["held"] += keys
-            out["over"] += len(keys)
+            out["over"] += [(r["source"], r["key"]), *r.get("also", [])]
         out[kind] = out[kind][:most]
 
 
@@ -398,16 +398,20 @@ def recheck(
     return answered, unanswered
 
 
-def held_notes(sorted_: dict) -> list[str]:
+def held_notes(db: DB, sorted_: dict) -> list[str]:
     """What the last sweep left for the next one, for the Runs page; a mail does not say it."""
+    left = {
+        why: sum(len(seen.fresh(db, source, [key])) for source, key in sorted_[why])
+        for why in ("unanswered", "over")
+    }
     out = []
-    if sorted_["unanswered"]:
+    if left["unanswered"]:
         out.append(
-            f"The model did not answer for {sorted_['unanswered']} new listing(s);"
+            f"The model did not answer for {left['unanswered']} new listing(s);"
             " they will be tried again on the next sweep."
         )
-    if sorted_["over"]:
-        out.append(f"{sorted_['over']} more new listing(s) are held over to the next sweep.")
+    if left["over"]:
+        out.append(f"{left['over']} more new listing(s) are held over to the next sweep.")
     return out
 
 
@@ -526,6 +530,11 @@ def deliver(db: DB, s: Settings, sorted_: dict, send: bool) -> str:
         db.put(LAST_MAIL, saved | {"at": runs.now(), "sent": True})
         stamp = runs.now()
         for listing_id in owned:
+            m = db.one("SELECT source, key FROM listings WHERE id = ?", listing_id)
+            # It went, so it is not news again, though it was held or its own shop was not read.
+            # A shop not read for the first time yet keeps its baseline to come.
+            if seen.baselined(db, m["source"]):
+                seen.commit(db, m["source"], [m["key"]])
             # A shop of the statue mailed before keeps the date it was first mailed.
             db.run(
                 "UPDATE listings SET mailed = ? WHERE id = ? AND mailed IS NULL", stamp, listing_id
@@ -676,7 +685,7 @@ def _backlog(db: DB, s: Settings, cap: int, notify_on: bool) -> str:
         if not owed:
             break
         picks = twins.settle(db, owed)
-        sorted_ = {"picks": picks, "rest": [], "unanswered": 0, "over": 0, "notes": [note]}
+        sorted_ = {"picks": picks, "rest": [], "notes": [note]}
         mails.append(deliver(db, s, sorted_, notify_on))
         if mails[-1] != "sent":
             break
@@ -773,15 +782,7 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
             # With no shop read there is no saying that nothing is new; that has its own alert.
             result = heartbeat(db, s) if notify_on and read else "nothing new"
         held: dict[str, set[str]] = {}
-        # A listing can go as another shop of a statue in this mail though it was held, or its own
-        # shop was not read: it went, so it is not news again.
-        ids = db.get(LAST_MAIL, {})["ids"] if result == "sent" else []
-        went = [db.one("SELECT source, key FROM listings WHERE id = ?", i) for i in ids]
-        gone = {(r["source"], r["key"]) for r in went}
-        sorted_["over"] -= len(gone & set(sorted_["held"]))
-        if not sample:
-            db.put(HELD, held_notes(sorted_))
-        for source, key in sorted_["held"]:
+        for source, key in sorted_["unanswered"] + sorted_["over"]:
             held.setdefault(source, set()).add(key)
         for name, keys in read.items():
             if sample:
@@ -794,8 +795,8 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
             elif result in ("sent", "nothing new") or result.startswith("failed: the model"):
                 # What was mailed, hidden or already known is done with; what is held is not.
                 seen.commit(db, name, [k for k in keys if k not in held.get(name, set())])
-        for name in {source for source, _ in gone}:
-            seen.commit(db, name, [key for source, key in gone if source == name])
+        if not sample:
+            db.put(HELD, held_notes(db, sorted_))
         log.info("sweep %s: %s, model calls %s", run_id, result, model.usage.calls)
         # A sweep that read no shop says so, once until one works; a quiet run says nothing.
         runs.finish(db, run_id, alerts=result, common=s.common if notify_on else None, noun="sweep")
