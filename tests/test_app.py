@@ -1431,8 +1431,12 @@ def test_a_new_shop_of_a_mailed_pick_is_a_pick_in_the_mail_and_on_today(pairs):
     sweep.run(db, s)
     state["model"] = {FNC: (False, 0, "not for you")}
     state["shops"]["FNC"].append(f)
+    state["shops"]["Kaioland"].append(("z", "Plain Thing", "\u00a37.00"))
+    profile.save(db, PROFILE | {"first": ["Singularity"]})
     sweep.run(db, s)
-    assert subjects(state) == ["Okimono: 1 for you, 0 other new"] * 2
+    assert subjects(state)[1:] == ["Okimono: 2 for you, 0 other new"]
+    html = mailed(db)  # and it keeps the place its franchise has
+    assert html.index("Singularity") < html.index("Plain Thing")
 
 
 def test_a_mail_does_not_give_a_shop_its_baseline(pairs):

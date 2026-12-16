@@ -330,9 +330,11 @@ def one_per_statue(db: DB, s: Settings, model: LLM, out: dict, pair: bool) -> No
         twins.group(db, s, model, out["picks"], s.twin_cap, out["rest"])
         # A shop's listing of a statue that is a pick elsewhere is a pick, as New and Today have it.
         for r in list(out["rest"]):
-            if any(card["liked"] >= 2 for card in twins.cards(db, [r])):
+            liked = max((card["liked"] for card in twins.cards(db, [r])), default=0)
+            if liked >= 2:
                 out["rest"].remove(r)
-                out["picks"].append(r)
+                out["picks"].append(r | {"liked": liked})
+        out["picks"] = in_order(out["picks"], profile.load(db))
         # One listing per statue over the whole mail: a pick stands for its statue before any
         # other listing of it does.
         kept = {id(r) for r in twins.settle(db, out["picks"] + out["rest"])}
