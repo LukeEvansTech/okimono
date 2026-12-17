@@ -3,5 +3,6 @@
     "rating": "bad",
     "reasons": ["style"],
     "word": "Bad: Not a style I like"
-  }
+  },
+  "vote_version": 1700000001
 }

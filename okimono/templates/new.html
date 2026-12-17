@@ -13,7 +13,7 @@
   {% if r.shops and r.shops | length > 1 %}
   <ul class="plain small">{% for x in r.shops %}<li class="between"><a href="{{ x.url }}" rel="noopener noreferrer">{{ x.source }}</a><span class="num">{{ x.price | price }}</span></li>{% endfor %}</ul>
   {% endif %}
-  {% if rate %}{{ fkp.rating("/listing/" ~ r.id ~ "/vote", r.vote.rating if r.vote else "", REASONS, r.vote.reasons if r.vote else [], fields={"return": "/today"}) }}{% endif %}
+  {% if rate %}{{ fkp.rating("/listing/" ~ r.id ~ "/vote", r.vote.rating if r.vote else "", REASONS, r.vote.reasons if r.vote else [], fields={"return": "/today", "version": r.vote_version}) }}{% endif %}
 </li>
 {%- endmacro %}
 {% block main %}

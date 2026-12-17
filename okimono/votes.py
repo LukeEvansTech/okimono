@@ -3,7 +3,11 @@ here, and the judge is shown the latest as examples of his taste."""
 
 from __future__ import annotations
 
+import hashlib
 import json
+import sqlite3
+from time import time
+from typing import NamedTuple
 
 from fieldkit import runs, verdict
 from fieldkit.db import DB
@@ -71,48 +75,54 @@ def put(
     """Set the rating through fieldkit's verdict store: what it replaced and the version it
     left, or None for no such listing. Bad may say why or not (a swipe on the phone does
     not); good carries no reason. With ``seen``, ``verdict.Stale`` when it changed since."""
-    if rating not in ("good", "bad"):
+    if not rating:
+        raise ValueError("A rating is good or bad.")
+    with db.tx() as c:
+        c.execute("BEGIN IMMEDIATE")
+        return _write(c, listing_id, rating, reasons, seen)
+
+
+def _write(c, listing_id, rating, reasons=(), seen=None):
+    if rating not in ("good", "bad", ""):
         raise ValueError("A rating is good or bad.")
     if set(reasons) - set(REASONS):
         raise ValueError("That is not a reason Okimono knows.")
     kept = json.dumps([k for k in REASONS if k in reasons] if rating == "bad" else [])
-    # a listing never rated has no row yet, and reads as version 0 (``rev``); its row's
-    # version starts from the clock
-    if seen == 0 and not db.one("SELECT 1 FROM votes WHERE listing_id = ?", listing_id):
-        seen = None
-    db.run(
-        "INSERT OR IGNORE INTO votes (listing_id, at, name, rev)"
-        " SELECT id, ?, name, CAST(strftime('%s', 'now') AS INTEGER) FROM listings WHERE id = ?",
-        runs.now(),
-        listing_id,
-    )
-    done = verdict.put(db, "votes", listing_id, rating, seen, **STORE)
-    if done:
-        # only while the rating is as that write left it, and a change of reasons is a
-        # change: an Undo made before it is then stale
-        db.run(
-            "UPDATE votes SET rev = rev + (reasons != ?), reasons = ?,"
-            " at = CASE WHEN reasons != ? THEN datetime('now') ELSE at END,"
-            " name = COALESCE((SELECT name FROM listings WHERE id = votes.listing_id), name)"
-            " WHERE listing_id = ? AND rev = ?",
-            kept,
-            kept,
-            kept,
-            listing_id,
-            done[1],
+    if rating:
+        new = c.execute(
+            "INSERT OR IGNORE INTO votes (listing_id, at, name, rev)"
+            " SELECT id, ?, name, ? FROM listings WHERE id = ?",
+            (runs.now(), int(time()), listing_id),
         )
-        return done[0], rev(db, listing_id)
-    return done
+        if new.rowcount:
+            if seen not in (None, 0):
+                raise verdict.Stale(0)
+            seen = None
+
+    def update(connection, was, _now):
+        changed = (
+            connection.execute(
+                "UPDATE votes SET reasons = ? WHERE listing_id = ? AND reasons != ?",
+                (kept, listing_id, kept),
+            ).rowcount
+            > 0
+        )
+        if rating and (was != rating or changed):
+            connection.execute(
+                "UPDATE votes SET name = COALESCE((SELECT name FROM listings"
+                " WHERE id = votes.listing_id), name) WHERE listing_id = ?",
+                (listing_id,),
+            )
+        return changed
+
+    return verdict.put(c, "votes", listing_id, rating, seen, also=update, **STORE)
 
 
 def clear(db: DB, listing_id: int, seen: int | None = None) -> tuple[str, int] | None:
     """Take the rating away; the row stays, unrated, so its version goes on counting."""
-    done = verdict.put(db, "votes", listing_id, "", seen, **STORE)
-    if done:
-        db.run(
-            "UPDATE votes SET reasons = '[]' WHERE listing_id = ? AND rev = ?", listing_id, done[1]
-        )
-    return done
+    with db.tx() as c:
+        c.execute("BEGIN IMMEDIATE")
+        return _write(c, listing_id, "", seen=seen)
 
 
 def rev(db: DB, listing_id: int) -> int:
@@ -121,25 +131,100 @@ def rev(db: DB, listing_id: int) -> int:
     return int(row["rev"]) if row else 0
 
 
-def click(db: DB, listing_id: int, value: str) -> None:
-    """A press on the page's buttons, ``good`` or ``bad:<reason>``: pressing what is set
-    clears it, and a bad reason is added or taken away, the last one taking the rating."""
-    now = of(db, [listing_id]).get(listing_id) or {"rating": "", "reasons": []}
+class Group(NamedTuple):
+    held: int
+    vote: dict | None
+    version: int
+    others: list[int]
+
+    def answer(self) -> dict:
+        return {"vote": self.vote, "vote_version": self.version}
+
+
+def group(c: sqlite3.Connection, listing_id: int) -> Group | None:
+    """Read the displayed rating and all revisions that clearing it would affect together."""
+    return groups(c, [listing_id]).get(listing_id)
+
+
+def groups(c: sqlite3.Connection, ids: list[int]) -> dict[int, Group]:
+    """Fetch a page of statues and their displayed ratings in one read."""
+    if not ids:
+        return {}
+    marks = ",".join("?" * len(ids))
+    rows = c.execute(
+        "SELECT l.id, coalesce(l.twin_of,l.id) AS statue, v.rating, v.reasons,"
+        " coalesce(v.rev, 0) AS rev FROM listings AS l"
+        " LEFT JOIN votes AS v ON v.listing_id = l.id"
+        " WHERE l.judged IS NOT NULL AND l.dropped = 0 AND coalesce(l.twin_of,l.id)"
+        f" IN (SELECT coalesce(twin_of,id) FROM listings WHERE id IN ({marks}))"
+        " ORDER BY l.id",
+        ids,
+    )
+    members: dict[int, list] = {}
+    for row in rows:
+        members.setdefault(row["statue"], []).append(row)
+    wanted = set(ids)
+    return {
+        r["id"]: _group(r["id"], shops)
+        for shops in members.values()
+        for r in shops
+        if r["id"] in wanted
+    }
+
+
+def _group(listing_id: int, rows: list) -> Group:
+    # A second shop's rating might change while the holder stays the same. Include the
+    # members and all their revisions, including those of cleared ratings.
+    version = rows[0]["rev"]
+    if len(rows) > 1:
+        members = [(r["id"], r["rev"]) for r in rows]
+        version = int(hashlib.sha256(json.dumps(members).encode()).hexdigest()[:13], 16)
+    rated = [r for r in rows if r["rating"]]
+    if not rated:
+        return Group(listing_id, None, version, [])
+    first = rated[0]
+    rating, reasons = first["rating"], json.loads(first["reasons"])
+    vote = {"rating": rating, "reasons": reasons, "word": word(rating, reasons)}
+    return Group(first["id"], vote, version, [r["id"] for r in rated[1:]])
+
+
+def _toggle(vote: dict | None, value: str) -> tuple[str, list[str]]:
     rating, _, reason = value.partition(":")
     if rating == "good" and not reason:
-        if now["rating"] == "good":
-            clear(db, listing_id)
-        else:
-            put(db, listing_id, "good")
-    elif rating == "bad" and reason in REASONS:
-        had = now["reasons"] if now["rating"] == "bad" else []
+        return ("" if vote and vote["rating"] == "good" else "good"), []
+    if rating == "bad" and reason in REASONS:
+        had = vote["reasons"] if vote else []
         reasons = [k for k in had if k != reason] if reason in had else had + [reason]
-        if reasons:
-            put(db, listing_id, "bad", reasons)
-        else:
-            clear(db, listing_id)
-    else:
-        raise ValueError("That is not a rating.")
+        return ("bad" if reasons else ""), reasons
+    raise ValueError("That is not a rating.")
+
+
+def change(
+    db: DB,
+    listing_id: int,
+    rating: str,
+    seen: int | None,
+    reasons: tuple | list = (),
+    *,
+    toggle: bool = False,
+) -> tuple[Group, Group] | None:
+    """Compare, change and settle a statue's votes under one write lock."""
+    with db.tx() as c:
+        c.execute("BEGIN IMMEDIATE")
+        before = group(c, listing_id)
+        if before is None:
+            return None
+        if seen is not None and seen != before.version:
+            raise verdict.Stale(before.version)
+        if toggle:
+            rating, reasons = _toggle(before.vote, rating)
+        _write(c, before.held, rating, reasons)
+        for other in before.others:
+            _write(c, other, "")
+        after = group(c, listing_id)
+        if after is None:
+            raise RuntimeError("Listing disappeared during a rating")
+        return before, after
 
 
 def for_prompt(db: DB) -> list[dict]:

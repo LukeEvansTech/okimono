@@ -60,7 +60,8 @@
             "rating": "good",
             "reasons": [],
             "word": "Good"
-          }
+          },
+          "vote_version": 1805840359673787
         },
         {
           "id": 7,
@@ -78,7 +79,8 @@
             }
           ],
           "shops_word": "",
-          "vote": null
+          "vote": null,
+          "vote_version": 0
         }
       ]
     },

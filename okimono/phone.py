@@ -77,6 +77,7 @@ def card(r: dict) -> dict[str, Any]:
         "shops": [shop(x) for x in shops],
         "shops_word": f"{len(shops)} shops" if len(shops) > 1 else "",
         "vote": r.get("vote"),
+        "vote_version": r["vote_version"],
     }
 
 
@@ -207,7 +208,7 @@ def mount(  # pylint: disable=too-many-locals
             raise api.Problem(404, "No listing by that id, or it is no longer shown.")
         r = dict(shown["r"])
         group = "picks" if (r["liked"] or 0) >= 2 else "other"
-        return card(r | {"shops": shown["shops"], "vote": shown["vote"]}) | {
+        return card(r | shown) | {
             "reasons": reasons(),
             "url": views.web_link(r["url"]),
             "verdict": views.NEW_GROUPS[group],
@@ -233,33 +234,32 @@ def mount(  # pylint: disable=too-many-locals
             ],
         }
 
-    def rated(listing_id: int) -> dict[str, Any]:
-        held = views.rated_id(db, listing_id)
-        return {"vote": votes.of(db, [held]).get(held)}
-
-    @app.put("/api/v1/listings/{listing_id}/vote")
-    def save_vote(listing_id: int, form: VoteForm) -> dict[str, Any]:
-        if not votes.shown(db, listing_id):
-            raise api.Problem(404, "No listing by that id, or it is no longer shown.")
-        held = views.rated_id(db, listing_id)
+    def save(listing_id: int, form: VoteForm) -> dict[str, Any]:
         try:
-            votes.put(db, held, form.rating, form.reasons, seen=form.version)
+            done = votes.change(db, listing_id, form.rating, form.version, form.reasons)
         except ValueError as e:
             raise api.Problem(422, str(e)) from e
         except verdict.Stale as e:
             api.check_seen(form.version, e.current)
-        views.settle(db, held)
-        return rated(listing_id)
-
-    @app.delete("/api/v1/listings/{listing_id}/vote")
-    def clear_vote(listing_id: int) -> dict[str, Any]:
-        if not votes.shown(db, listing_id):  # its own old rating only, never a shown twin's
+            raise
+        if done:
+            return done[1].answer()
+        if (
+            not form.rating and form.version is None
+        ):  # unversioned legacy DELETE of a hidden listing
             votes.clear(db, listing_id)
             return {"vote": None}
-        held = views.rated_id(db, listing_id)
-        votes.clear(db, held)
-        views.settle(db, held)
-        return rated(listing_id)
+        raise api.Problem(404, "No listing by that id, or it is no longer shown.")
+
+    @app.put("/api/v1/listings/{listing_id}/vote")
+    def save_vote(listing_id: int, form: VoteForm) -> dict[str, Any]:
+        if not form.rating and form.version is None:
+            raise api.Problem(422, "A rating is good or bad.")
+        return save(listing_id, form)
+
+    @app.delete("/api/v1/listings/{listing_id}/vote")
+    def clear_vote(listing_id: int, version: int | None = None) -> dict[str, Any]:
+        return save(listing_id, VoteForm(rating="", version=version))
 
     @app.get("/api/v1/shelf")
     def shelf(show: str = "", franchise: str = "", vendor: str = "", q: str = "") -> dict:
