@@ -789,6 +789,37 @@ def test_the_candidate_rule_matches_the_same_statue_and_not_a_lookalike():
     assert twins.candidates(FNC, others, cap=2) == [2, 3]
 
 
+def test_names_with_one_maker_and_little_else_in_common_are_still_a_question():
+    ship = "Harbour Studio \u2013 Gull Ship Commander Ver. Tide and Deepwater"
+    fleet = "Tide and Deepwater Harbour Studio Fleet Colonel Gull Resin Statue"
+    assert not twins.alike(ship, fleet)  # two shops, one statue, other words for its rank
+    assert twins.few(ship, fleet) == twins.few(fleet, ship) == 3
+    # no series in one name: the character is enough
+    assert twins.few(ship, "\u3010PRE-ORDER\u3011Harbour Studio 1:6 Farspace Colonel Gull") == 1
+    assert (
+        twins.few("Pokemon \u00c9lan Studio Meltan", "Elan Studios \u2013 Hoopa Pok\u00e9mon") == 1
+    )
+    # what a shop puts round the studio is not its name
+    for put in (
+        "1/6 Scale Harbour Studio",
+        "Pre-order Harbour Studio",
+        "[Harbour Studio]",
+        "Tide - Harbour Studio",
+        "Studio Tern \u2013 Harbour Studio",
+    ):
+        assert twins.maker(put)[-1:] == ["harbour"] and len(twins.maker(put)) == 1
+        assert twins.few(f"{put} Gull Ship Commander", fleet) >= 1
+    assert not twins.few("Back Order Harbour Studio Gull", "Harbour Studio Tern Back Order")
+    # another maker, no maker, or only the maker and an "x" in common: no question
+    assert not twins.few(ship, "Tide and Deepwater Anchor Studio Fleet Colonel Gull")
+    assert not twins.few(ship, "Tide and Deepwater Gull Official Statue")
+    assert not twins.few("Harbour Studio \u2013 Gull x Wren", "Harbour Studio Finch x Heron")
+    # names that read alike come first, whatever the others share
+    close = "Harbour Studio Gull Ship Commander"
+    assert twins.candidates(ship, [(1, fleet), (2, close)]) == [2, 1]
+    assert twins.candidates(ship, [(1, fleet), (2, close)], cap=1) == [2]
+
+
 def art(seed, quality=90, scale=1.0, size=(450, 640)):
     """A synthetic product shot: grey background, a few shapes laid out from the seed."""
     import random  # pylint: disable=import-outside-toplevel
@@ -880,6 +911,21 @@ def test_one_statue_in_two_shops_is_one_card_with_both_prices(pairs):
     assert new.count('class="cell"') == 1 and "\u00a3420.00" in new and "\u00a3389.00" in new
     head = db.one("SELECT id FROM listings WHERE key = 'k'")["id"]
     assert "\u00a3389.00" in client.get(f"/listing/{head}").text
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_the_model_decides_for_one_maker_and_character_in_other_words(pairs, same):
+    """Two statues of one character by one maker stay two cards when the model says no, and the
+    pair is asked about once."""
+    s, db, state = pairs
+    state["same"] = {"same": same}
+    state["shops"]["Kaioland"][-1] = ("k", "Tide Harbour Studio Fleet Colonel Gull", "\u00a3420.00")
+    state["shops"]["FNC"][-1] = ("f", "Harbour Studio \u2013 Gull Ship Commander", "\u00a3389.00")
+    sweep.run(db, s)
+    sweep.pair_up(db, s, 40)
+    assert sum("Ship Commander" in q and "Fleet" in q for q in state["questions"]) == 1
+    rows = [dict(r) for r in db.all("SELECT * FROM listings WHERE key IN ('k', 'f')")]
+    assert len(twins.cards(db, rows)) == (1 if same else 2)
 
 
 def test_a_pair_the_model_calls_different_stays_two_cards(pairs):
