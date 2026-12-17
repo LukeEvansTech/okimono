@@ -193,7 +193,7 @@ def test_a_sweep_that_read_no_shop_says_so_once_until_one_works(env, monkeypatch
     assert swept(True) == ("success", [])
     assert swept(False, notify_on=False) == ("failed", [])  # told to be quiet
     assert swept(False) == ("failed", [failed])
-    assert alerts[0][2].startswith("Reason: TimeoutError. ")  # the shop's error, by its type
+    assert alerts[0][2].startswith("Reason: its one source failed. ")
     assert alerts[0][3] == "https://okimono.example.test/runs"
     assert swept(False) == ("failed", [failed])  # already told
     assert swept(True, notify_on=False) == ("success", [failed])  # a quiet one counts as working
