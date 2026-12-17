@@ -15,7 +15,11 @@
 </section>
 {% endif %}
 {% if photos %}
-<ul class="grid grid-big">{% for p in photos %}<li class="cell"><a class="cell-link" href="/img/{{ p }}"><span class="ph"><img src="/img/{{ p }}" alt="" loading="{{ 'eager' if loop.first else 'lazy' }}"></span></a></li>{% endfor %}</ul>
+<ul class="grid grid-big">
+  {% for p in photos %}
+  <li class="cell"><span class="ph">{{ fkp.picture("/img/" ~ p, r.name ~ " photo " ~ loop.index ~ " of " ~ (photos | length), full="/img/" ~ p, id=loop.index, cls="") }}</span></li>
+  {% endfor %}
+</ul>
 {% else %}
 <div class="panel">{{ fkp.empty("No photos", NO_PHOTOS) }}</div>
 {% endif %}

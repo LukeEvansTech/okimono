@@ -1,6 +1,15 @@
 {% extends "base.html" %}{% import "fieldkit_page.html" as fkp %}
 {% block title %}Likes{% endblock %}
 {% block main %}
+{% if draft is not none %}
+<section class="panel pad stack">
+  {{ fkp.page_head("Your unsaved edits", sub="Copy the changes you want into the current Likes below, then save.") }}
+  {% for label, value in draft %}
+    {{ fkp.textarea("draft-" ~ loop.index, label, value, 2, readonly=true) }}
+  {% endfor %}
+</section>
+{{ fkp.page_head("Current Likes") }}
+{% endif %}
 <form class="stack" method="post" action="/profile">
   <input type="hidden" name="seen" value="{{ seen }}">
   {{ fkp.page_head("Characters you collect", sub="One per line or separated by commas. A new listing in a franchise below that names none of its characters is not a match.") }}

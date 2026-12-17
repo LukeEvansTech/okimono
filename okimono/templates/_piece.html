@@ -1,7 +1,7 @@
 {% import "fieldkit_page.html" as fkp %}
-{% macro piece(i) -%}
-<li class="cell piece is-{{ i.group }}">
-  <a class="cell-link" href="/item/{{ i.id }}">
+{% macro piece(i, filters) -%}
+<li id="piece-{{ i.id }}" class="cell piece is-{{ i.group }}">
+  <a class="cell-link" href="{{ fk.href('/item/' ~ (i.id | urlencode), filters) }}">
     <span class="cell-head"><span class="num">{{ i.id }}</span><span class="num">{{ fkp.day(i.bought) if i.bought else 'No date' }}</span></span>
     <span class="ph">{% if i.photo %}<img src="/img/{{ i.photo }}" alt="" loading="lazy" decoding="async">{% else %}<span class="no-ph">No photo yet</span>{% endif %}</span>
     <span class="t">{{ i.item }}</span>
