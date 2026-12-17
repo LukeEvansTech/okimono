@@ -34,7 +34,7 @@ NOISE = set(
     "the a an of and for with by to on".split()
 )
 SCALE = re.compile(r"\b\d+\s*[/:]\s*\d+\b|\b\d+(?:\.\d+)?\s*(?:cm|mm|inch|in)\b")
-ORDERED = re.compile(r"\b(?:pre|back)[- ]?orders?\b|\bin[- ]?stock\b")
+LABEL = re.compile(r"\b(?:pre|back)[- ]?orders?\b|\bin[- ]?stock\b|\bscale\b")
 
 
 # Photos of one statue differ by a few bits (a re-encode, a slight resize); a placeholder
@@ -70,17 +70,18 @@ def apart(one: str, other: str) -> int:
 
 
 def plain(name: str) -> str:
-    """A name in lower case, every character in its usual form."""
+    """A name in lower case, every character in its usual form, with no scale, size or order
+    status."""
     # Shops disagree on accents ("Pokémon", "Pokemon"): drop the Latin ones.
     bare = re.sub("[\u0300-\u036f]", "", unicodedata.normalize("NFKD", name))
-    return unicodedata.normalize("NFKC", bare).casefold()
+    text = unicodedata.normalize("NFKC", bare).casefold()
+    return LABEL.sub(" ", SCALE.sub(" ", text))
 
 
 def tokens(name: str) -> set[str]:
     """The informative words of a listing's name: lower case, brackets of any style and
     punctuation gone, scale and size gone, noise words gone."""
-    text = SCALE.sub(" ", plain(name))
-    return {w for w in re.findall(r"\w+", text) if w not in NOISE}
+    return {w for w in re.findall(r"\w+", plain(name)) if w not in NOISE}
 
 
 def alike(one: str, other: str) -> int:
@@ -95,11 +96,12 @@ def alike(one: str, other: str) -> int:
 def maker(name: str) -> list[str]:
     """The words before "Studio" in a name, [] when it names no studio. A shop may put the
     series first ("Love and Deepspace Summer Studio"), so only the last of them are the maker's."""
-    text = ORDERED.sub(" ", SCALE.sub(" ", plain(name)))
-    studio = re.search(r"\bstudios?\b", text)
-    if not studio:
-        return []
-    return re.findall(r"\w+", re.split(r"[–—|()\[\]【】]", text[: studio.start()].rstrip())[-1])
+    text = plain(name)
+    for studio in re.finditer(r"\bstudios?\b", text):
+        before = re.split(r"[–—|()\[\]【】]|\s-\s", text[: studio.start()].rstrip())[-1]
+        if words := re.findall(r"\w+", before):  # none before the one in "Studio Ghibli"
+            return words
+    return []
 
 
 def few(one: str, other: str) -> int:

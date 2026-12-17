@@ -800,8 +800,16 @@ def test_names_with_one_maker_and_little_else_in_common_are_still_a_question():
         twins.few("Pokemon \u00c9lan Studio Meltan", "Elan Studios \u2013 Hoopa Pok\u00e9mon") == 1
     )
     # what a shop puts round the studio is not its name
-    for put in ("1/6 Harbour Studio", "Pre-order Harbour Studio", "[Harbour Studio]"):
-        assert twins.few(f"{put} Gull Ship Commander", fleet) == 1
+    for put in (
+        "1/6 Scale Harbour Studio",
+        "Pre-order Harbour Studio",
+        "[Harbour Studio]",
+        "Tide - Harbour Studio",
+        "Studio Tern \u2013 Harbour Studio",
+    ):
+        assert twins.maker(put)[-1:] == ["harbour"] and len(twins.maker(put)) == 1
+        assert twins.few(f"{put} Gull Ship Commander", fleet) >= 1
+    assert not twins.few("Back Order Harbour Studio Gull", "Harbour Studio Tern Back Order")
     # another maker, no maker, or only the maker and an "x" in common: no question
     assert not twins.few(ship, "Tide and Deepwater Anchor Studio Fleet Colonel Gull")
     assert not twins.few(ship, "Tide and Deepwater Gull Official Statue")
