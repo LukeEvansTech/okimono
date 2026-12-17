@@ -1557,11 +1557,13 @@ def test_a_mail_does_not_give_a_shop_its_baseline(pairs):
     for i, n in zip(items, ("Kaioland", "FNC")):
         i.source = n
     sweep.store(db, items)
-    sorted_ = sweep.judge_new(db, s, sweep.LLM(), prof, items)
-    sweep.one_per_statue(db, s, sweep.LLM(), sorted_, True)
+    model = sweep.LLM("", "", "")
+    sorted_ = sweep.judge_new(db, s, model, prof, items)
+    sweep.one_per_statue(db, s, model, sorted_, True)
     assert sweep.deliver(db, s, sorted_, True) == "sent"
     assert not sweep.seen.baselined(db, "FNC")
-    assert sweep.seen.fresh(db, "Kaioland", ["k"]) == []
+    fresh = sweep.seen.fresh(db, "Kaioland", ["k"])
+    assert isinstance(fresh, list) and not fresh
 
 
 def test_a_held_listing_mailed_as_another_shop_of_a_pick_is_not_mailed_again(pairs, monkeypatch):
