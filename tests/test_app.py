@@ -928,6 +928,31 @@ def test_the_model_decides_for_one_maker_and_character_in_other_words(pairs, sam
     assert len(twins.cards(db, rows)) == (1 if same else 2)
 
 
+def test_the_mail_gives_the_other_listings_full_width_photos_that_fit_one_request(env, monkeypatch):
+    """Photos over what the mail can carry shrink, the picks' last of all; none is left out."""
+    s = env[0]
+    rows = []
+    for i in range(6):
+        (s.img_dir / f"{i}.jpg").write_bytes(art(i))
+        rows.append(
+            {"id": i, "name": f"Piece {i}", "photo": f"{i}.jpg", "price": "", "source": "Shop"}
+        )
+    picks, rest = [r | {"reason": "a character you collect"} for r in rows[:1]], rows[1:]
+
+    def tall(jpegs):
+        from PIL import Image  # pylint: disable=import-outside-toplevel
+
+        return [Image.open(io.BytesIO(j)).height for _, j in jpegs]
+
+    assert tall(sweep.fitted(s, picks, rest)) == [640] * 6
+    full = sum(len(j) for _, j in sweep.fitted(s, picks, rest))
+    monkeypatch.setattr(sweep, "MAX_PHOTO_BYTES", full - 1)
+    fitted = sweep.fitted(s, picks, rest)
+    assert tall(fitted) == [640] + [560] * 5 and sum(len(j) for _, j in fitted) < full
+    html, _, photos, _ = sweep.render(s, picks, rest, [], "Subject", "Heading")
+    assert html.count('width="558"') == 6 and len(photos.parts) == 7  # and the app's icon
+
+
 def test_a_pair_the_model_calls_different_stays_two_cards(pairs):
     s, db, state = pairs
     state["same"] = {"same": False}
