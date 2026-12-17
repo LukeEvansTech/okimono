@@ -639,7 +639,7 @@ def test_the_last_mail_is_resent_as_it_looks_now_writing_nothing(made, monkeypat
     _, _, _, to, subject, html, *_ = sent[0]
     assert (to, subject) == ("me@example.test", "Okimono: 2 for you (resent)")
     # the statue two shops list has a line for each
-    assert "Open at Example Collectibles" in html and "Open at Sample Figures" in html
+    assert ">Example Collectibles</a>" in html and ">Sample Figures</a>" in html
     assert "Robot pilot" not in html and "/mail/rate" not in html  # 4 is rated bad
     assert html.count("/rate?k=") == 1 and "Open in Okimono" in html  # the one button
     assert "1 of 2 picks from several shops" in capsys.readouterr().out

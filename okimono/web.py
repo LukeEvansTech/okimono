@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import threading
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -17,6 +18,7 @@ from . import collection, phone, profile, sweep, views, votes
 from .config import Settings
 from .db import open_db
 
+SHELF_FILTERS = ("show", "franchise", "vendor", "q")
 HERE = Path(__file__).parent
 MAX_UPLOAD = 5_000_000
 PHOTO_UPLOAD = 25_000_000
@@ -125,6 +127,12 @@ def rate_page(db: DB):
     return items, rate
 
 
+def piece_path(request: Request) -> str:
+    """An item link keeps only its list filters, never a caller-supplied destination."""
+    key = quote(request.path_params["item_id"], safe="")
+    return pages.href(f"/item/{key}", pages.list_filters(request, SHELF_FILTERS))
+
+
 def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = False) -> FastAPI:
     db = opened or open_db(s.common.db_path)
     app = FastAPI(
@@ -151,7 +159,23 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         NO_PHOTOS=views.NO_PHOTOS, NEW_GROUPS=views.NEW_GROUPS, REASONS=list(votes.REASONS.items())
     )
     pages.register(tpl.env, "okimono", TABS, tz=s.common.timezone)
-    pages.errors(app, tpl, version=s.common.version)
+    pages.errors(
+        app,
+        tpl,
+        version=s.common.version,
+        forms={
+            "/import": ("Back to Runs", "/runs"),
+            "/item/{item_id}/photo": lambda req: (
+                "Choose another photo",
+                piece_path(req) + "#photo",
+            ),
+            "/profile": ("Back to Likes", "/profile"),
+            "/listing/{listing_id}/vote": lambda req: (
+                "Review the listing",
+                "/listing/" + quote(str(req.path_params["listing_id"]), safe=""),
+            ),
+        },
+    )
 
     def mail_tone(row) -> str | None:
         """A sweep whose mail failed is a failure to the owner, whatever it read."""
@@ -176,8 +200,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             "counts": {"orders": len(collection.find(db, show="open")) or None},
         }
 
-    def page(request: Request, name: str, nav: str, **ctx):
-        return tpl.TemplateResponse(request, name, base(nav) | ctx)
+    def page(request: Request, name: str, nav: str, *, status_code: int = 200, **ctx):
+        return tpl.TemplateResponse(request, name, base(nav) | ctx, status_code=status_code)
 
     @app.get("/", response_class=HTMLResponse)
     def shelf(request: Request, show: str = "", franchise: str = "", vendor: str = "", q: str = ""):
@@ -213,11 +237,20 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
 
     @app.get("/item/{item_id}", response_class=HTMLResponse)
     def item(request: Request, item_id: str):
-        found = [i for i in collection.find(db) if i["id"] == item_id]
+        filters = pages.list_filters(request, SHELF_FILTERS)
+        back = pages.href("/", filters)
+        found = next((i for i in collection.find(db) if i["id"] == item_id), None)
         if not found:
-            raise pages.not_found("Piece not found", "Open the Collection", "/")
-        facts = views.piece_facts(found[0], s.common.timezone)
-        return page(request, "item.html", "shelf", i=found[0], facts=facts)
+            raise pages.not_found("Piece not found", "Open the Collection", back)
+        return page(
+            request,
+            "item.html",
+            "shelf",
+            i=found,
+            back=back + "#piece-" + quote(item_id, safe=""),
+            upload=pages.href(f"/item/{quote(item_id, safe='')}/photo", filters),
+            facts=views.piece_facts(found, s.common.timezone),
+        )
 
     @app.get("/new", response_class=HTMLResponse)
     def new(request: Request):
@@ -267,7 +300,12 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
 
     @app.get("/profile", response_class=HTMLResponse)
     def profile_page(request: Request, saved: str = "", stale: str = ""):
-        prof = profile.load(db)
+        return show_profile(request, saved, stale)
+
+    def show_profile(request: Request, saved="", stale="", draft=None):
+        # Use the same snapshot for the editable fields and their conditional-write token.
+        raw = db.get(profile.KEY, {})
+        prof = profile.clean(raw)
         owned = collection.owned_counts(db)
         names = list(dict.fromkeys(list(prof["franchises"]) + list(prof["characters"])))
         return page(
@@ -277,13 +315,23 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             p=prof,
             owned=owned,
             names=names,
-            notices=[n for n, on in ((("warn", STALE), stale), (("ok", SAVED), saved)) if on],
-            seen=profile.current(db),
+            notices=(
+                [("bad", "Your edits were not saved because Likes changed elsewhere.")]
+                if draft is not None
+                else [n for n, on in ((("warn", STALE), stale), (("ok", SAVED), saved)) if on]
+            ),
+            seen=profile.version(raw),
+            status_code=409 if draft is not None else 200,
+            draft=draft,
         )
 
     @app.post("/profile")
     async def profile_save(request: Request):
         form = await request.form()
+        if pages.browser_form(request) and any(
+            not isinstance(v, str) for _, v in form.multi_items()
+        ):
+            raise HTTPException(422, "Likes only accepts text")
         chars = {}
         for name, value in form.multi_items():
             if name.startswith("chars:") and isinstance(value, str):
@@ -300,6 +348,20 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
                 str(form.get("notes", "")),
             )
         except profile.Stale:
+            if pages.browser_form(request):
+                # Keep both new-entry fields even when the franchise already exists.
+                labels = {
+                    "add_franchise": "Add a franchise",
+                    "add_characters": "Its characters",
+                    "never": "Never",
+                    "notes": "Notes",
+                }
+                draft = [
+                    (labels.get(k, k.removeprefix("chars:")), v)
+                    for k, v in form.multi_items()
+                    if k in labels or k.startswith("chars:")
+                ]
+                return show_profile(request, draft=draft)
             return RedirectResponse("/profile?stale=1", status_code=303)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
@@ -356,8 +418,15 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
                     )
 
     @app.post("/item/{item_id}/photo")
-    async def item_photo(item_id: str, file: UploadFile | None = None):
-        if file is None or db.one("SELECT 1 FROM collection WHERE id = ?", item_id) is None:
+    async def item_photo(request: Request, item_id: str, file: UploadFile | None = None):
+        if db.one("SELECT 1 FROM collection WHERE id = ?", item_id) is None:
+            if pages.browser_form(request):
+                back = pages.href("/", pages.list_filters(request, SHELF_FILTERS))
+                raise pages.not_found("Piece not found", "Open the Collection", back)
+            raise HTTPException(404)
+        if file is None:
+            if pages.browser_form(request):
+                raise HTTPException(400, "no file")
             raise HTTPException(404)
         raw = await file.read(PHOTO_UPLOAD + 1)
         if len(raw) > PHOTO_UPLOAD:
@@ -366,7 +435,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             collection.set_photo(db, item_id, sweep.full(raw, s.img_dir))
         except ValueError as e:
             raise HTTPException(400, "not an image") from e
-        return RedirectResponse(f"/item/{item_id}", status_code=303)
+        return RedirectResponse(piece_path(request), status_code=303)
 
     @app.get("/mail", response_class=HTMLResponse)
     def last_mail():

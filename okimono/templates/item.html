@@ -1,9 +1,9 @@
 {% extends "base.html" %}{% import "fieldkit_page.html" as fkp %}
 {% block title %}{{ i.item }}{% endblock %}
 {% block main %}
-{{ fkp.page_head(i.item, level=1, crumbs=[("Collection", "/")]) }}
+{{ fkp.page_head(i.item, level=1, crumbs=[("Collection", back)]) }}
 <div class="cols">
-{% if i.photo %}<ul class="grid grid-big"><li class="cell"><a class="cell-link" href="/img/{{ i.photo }}"><span class="ph tall"><img src="/img/{{ i.photo }}" alt="{{ i.item }}"></span></a></li></ul>{% endif %}
+{% if i.photo %}<ul class="grid grid-big"><li class="cell"><span class="ph tall">{{ fkp.picture("/img/" ~ i.photo, i.item, full="/img/" ~ i.photo, id="piece", cls="") }}</span></li></ul>{% endif %}
 <section class="panel pad"><dl class="facts">
   <dt>State</dt><dd>{% if i.group == 'open' %}{{ fkp.badge(i.state | state_word, 'warn') }}{% else %}{{ i.state | state_word }}{% endif %}</dd>
   {% for label, value, number in facts %}<dt>{{ label }}</dt><dd{% if number %} class="num"{% endif %}>
@@ -21,7 +21,7 @@
 <section class="panel"><ul class="plain">{% for n in i.notes %}<li>{{ n }}</li>{% endfor %}</ul></section>
 {% endif %}
 {{ fkp.page_head("Photo") }}
-<form class="row" method="post" action="/item/{{ i.id }}/photo" enctype="multipart/form-data">
+<form class="row" method="post" id="photo" action="{{ upload }}" enctype="multipart/form-data">
   {{ fkp.file("file", 'Replace it with' if i.photo else 'Add one', "image/*", true) }}
   {{ fkp.button("Save photo") }}
 </form>

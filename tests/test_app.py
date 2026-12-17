@@ -6,6 +6,7 @@ mail stubbed. Every name and number here is made up."""
 import datetime as dt
 import io
 import json
+import re
 import time
 from html import unescape
 
@@ -427,6 +428,12 @@ def test_a_listing_page_is_read_again_until_it_is_whole(page):
     assert again["complete"] is True and len(again["photos"]) == 2 and len(reads) == 2
     sweep.fill_detail(db, s, model, listing())
     assert len(reads) == 2 and model.calls == 2  # whole: not read or asked about again
+    shown = TestClient(create_app(s, db)).get(f"/listing/{listing()['id']}").text
+    for number in (1, 2):
+        assert (
+            f'popovertarget="fk-zoom-{number}" aria-label="Enlarge Item 3 photo {number} of 2"'
+            in shown
+        )
     with Image.open(s.img_dir / again["photos"][0]) as big:
         assert max(big.size) == 1600  # the page's copy, not the mail's small one
 
@@ -898,13 +905,18 @@ def mailed(db):
     return sweep.last_mail(db)["html"]
 
 
+def singularity_titles(html):
+    """Count visible linked names, independent of the photo's accessible label."""
+    return len(re.findall(r">[^<]*Singularity[^<]*</a>", html))
+
+
 def test_one_statue_in_two_shops_is_one_card_with_both_prices(pairs):
     s, db, state = pairs
     sweep.run(db, s)
     assert subjects(state) == ["Okimono: 1 for you, 0 other new"]
     html = mailed(db)
-    assert "\u00a3420.00" in html and "\u00a3389.00" in html and "Open at Kaioland" in html
-    assert "Open at FNC" in html and html.count("Singularity") == 1
+    assert "\u00a3420.00" in html and "\u00a3389.00" in html and ">Kaioland</a>" in html
+    assert ">FNC</a>" in html and singularity_titles(html) == 1
     assert db.one("SELECT COUNT(*) n FROM listings WHERE mailed IS NOT NULL")["n"] == 2
     client = TestClient(create_app(s, db))
     new = client.get("/new").text
@@ -963,19 +975,20 @@ def test_the_mail_gives_the_other_listings_full_width_photos_that_fit_one_reques
 
 
 def test_a_mail_of_sixty_statues_is_not_cut_off_by_gmail(env):
-    """Gmail shows about the first 102 KB of a mail's HTML, then a link to the rest. One statue in
-    three is in two shops here; a day with far more of those could still pass it."""
+    """Every statue in two shops. The full web copy keeps its cards and inline photos stay in the mail."""
     s, url = env[0], "https://shop.example/product/" + "a-long-product-name-" * 4
     rows = []
     for i in range(sweep.MAX_PICKS + sweep.MAX_REST):
         (s.img_dir / f"{i}.jpg").write_bytes(art(i, size=(45, 64)))
         one = {"id": 1000 + i, "source": "Shop", "price": "USD $1,234.00", "url": url}
         rows.append(one | {"name": "A Studio Name " * 5, "photo": f"{i}.jpg"})
-        rows[i] |= {"reason": "a character you collect " * 3, "shops": [one] * (1 + (i % 3 == 0))}
+        rows[i] |= {"reason": "a character you collect " * 3, "shops": [one] * 2}
     picks, rest = rows[: sweep.MAX_PICKS], rows[sweep.MAX_PICKS :]
-    html, _, photos, _ = sweep.render(s, picks, rest, [], "Subject", "Heading")
-    assert len(photos.parts) == 61 and html.count("Open at Shop") == 40
-    assert len(html.encode()) < 102_000
+    html, text, photos, web = sweep.render(s, picks, rest, [], "Subject", "Heading")
+    assert len(photos.parts) == 61 and html.count(">Shop</a>") == 120
+    assert "Compact view · 60 items" in html and len(html.encode()) <= sweep.mail.CLIPPED
+    assert "Compact view" not in web and len(web.encode()) > sweep.mail.CLIPPED
+    assert all(f"/listing/{i}" in html and f"/listing/{i}" in text for i in range(1000, 1060))
 
 
 def test_a_pair_the_model_calls_different_stays_two_cards(pairs):
@@ -1018,7 +1031,7 @@ def test_a_pick_at_a_new_shop_for_a_statue_mailed_days_ago_is_mailed_as_a_pick(p
     assert f["twin_of"] == k["id"]
     assert subjects(state)[1:] == ["Okimono: 1 for you, 0 other new"]
     html = mailed(db)
-    assert "Open at FNC" in html and "\u00a3389.00" in html and html.count("Singularity") == 1
+    assert ">FNC</a>" in html and "\u00a3389.00" in html and singularity_titles(html) == 1
     assert f["mailed"] and k["mailed"] == first  # B marked; A keeps its first date
     assert db.all(sweep.OWED, -1) == []
     sweep.run(db, s)
@@ -1103,7 +1116,7 @@ def test_the_same_picture_in_two_shops_is_one_statue_without_asking_the_model(pa
     assert subjects(state) == ["Okimono: 1 for you, 0 other new"]
     assert state["questions"] == []
     html = mailed(db)
-    assert "£420.00" in html and "£389.00" in html and html.count("Singularity") == 1
+    assert "£420.00" in html and "£389.00" in html and singularity_titles(html) == 1
 
 
 def test_the_photo_signal_comes_before_the_name_and_needs_no_name_match(pairs):
@@ -1161,7 +1174,7 @@ def test_a_statue_the_latest_read_no_longer_shows_still_matches_a_new_listing(pa
     state["shops"]["FNC"].append(("f", FNC, "\u00a3389.00"))
     sweep.run(db, s)
     assert len(state["sent"]) == 2  # the new shop's listing is news; its card lists both
-    assert "https://Kaioland.example/k" in mailed(db) and "Open at FNC" in mailed(db)
+    assert "https://Kaioland.example/k" in mailed(db) and ">FNC</a>" in mailed(db)
     page = TestClient(create_app(s, db)).get("/new").text
     assert "\u00a3420.00" in page and "\u00a3389.00" in page
     assert "https://Kaioland.example/k" in page
@@ -1346,7 +1359,7 @@ def test_a_mailed_listing_renamed_as_its_twin_appears_is_not_announced_again_its
     state["shops"]["FNC"].append(("f", FNC, "\u00a3389.00"))
     sweep.run(db, s)
     assert subjects(state) == ["Okimono: 1 for you, 0 other new"] * 2  # the new shop is news
-    assert "Open at FNC" in mailed(db)
+    assert ">FNC</a>" in mailed(db)
     page = TestClient(create_app(s, db)).get("/new").text
     card = next(c for c in page.split('<li class="cell">') if "Singularity" in c)
     assert "\u00a3420.00" in card and "\u00a3389.00" in card
@@ -1471,7 +1484,7 @@ def test_the_same_picture_among_the_other_listings_is_one_card_and_no_question(p
     state["model"] = {KAIO: (False, 1, "not his character"), FNC: (False, 1, "not his")}
     sweep.run(db, s)
     assert subjects(state) == ["Okimono: 0 for you, 1 other new"]
-    assert state["questions"] == [] and mailed(db).count("Singularity") == 1
+    assert state["questions"] == [] and singularity_titles(mailed(db)) == 1
     assert "\u00a3420.00" in mailed(db) and "\u00a3389.00" in mailed(db)  # both shops shown
     assert db.one("SELECT COUNT(*) n FROM listings WHERE mailed IS NOT NULL")["n"] == 2
 
@@ -1481,7 +1494,7 @@ def test_a_statue_that_is_not_a_pick_is_one_card_too(pairs):
     state["model"] = {KAIO: (False, 0, "not for you"), FNC: (False, 0, "not for you")}
     sweep.run(db, s)  # two photos, so only the model can tell
     assert subjects(state) == ["Okimono: 0 for you, 1 other new"]
-    assert len(state["questions"]) == 1 and mailed(db).count("Singularity") == 1
+    assert len(state["questions"]) == 1 and singularity_titles(mailed(db)) == 1
     assert "\u00a3420.00" in mailed(db) and "\u00a3389.00" in mailed(db)
 
 
@@ -1544,11 +1557,13 @@ def test_a_mail_does_not_give_a_shop_its_baseline(pairs):
     for i, n in zip(items, ("Kaioland", "FNC")):
         i.source = n
     sweep.store(db, items)
-    sorted_ = sweep.judge_new(db, s, sweep.LLM(), prof, items)
-    sweep.one_per_statue(db, s, sweep.LLM(), sorted_, True)
+    model = sweep.LLM("", "", "")
+    sorted_ = sweep.judge_new(db, s, model, prof, items)
+    sweep.one_per_statue(db, s, model, sorted_, True)
     assert sweep.deliver(db, s, sorted_, True) == "sent"
     assert not sweep.seen.baselined(db, "FNC")
-    assert sweep.seen.fresh(db, "Kaioland", ["k"]) == []
+    fresh = sweep.seen.fresh(db, "Kaioland", ["k"])
+    assert isinstance(fresh, list) and not fresh
 
 
 def test_a_held_listing_mailed_as_another_shop_of_a_pick_is_not_mailed_again(pairs, monkeypatch):
