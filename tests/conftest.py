@@ -4,6 +4,9 @@ sends an alert, and unless the test replaces the sender a real channel would get
 import os
 
 import pytest
+from fieldkit import testing
+
+offline = pytest.fixture(autouse=True)(testing.offline)
 
 
 @pytest.fixture(autouse=True)
