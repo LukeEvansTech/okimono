@@ -731,13 +731,13 @@ def test_pages_mail_and_alert_follow_the_shared_design(env, monkeypatch):
     assert "Turtle statue" in rating and 'value="good"' in rating and 'value="bad"' in rating
     heartbeat = sweep.render(s, [], [], [], "Okimono: nothing new", "Nothing new")[0]
     assert "Open Okimono" in heartbeat and "/mail" not in heartbeat and "/today" not in heartbeat
-    # with nothing to rate the button goes to New: the app on an iPhone whose app opens the link
-    # (known from the phone's last call), the page on any other device or with no phone on record
+    # with nothing to rate the button goes to New: the web page, offering the app on mobile
+    # regardless of which phone last called the API.
     to = unescape(heartbeat.split('href="https://okimono.example.test/open?')[1].split('"')[0])
-    app = "okimono://open?path=new"
+    app = "/new?fk_open=new"
     for called, agent, lands in (
-        ("", "iPhone", "/new"),
-        ("0.4.10", "iPhone", "/new"),
+        ("", "iPhone", app),
+        ("0.4.10", "iPhone", app),
         ("0.4.11", "iPhone", app),
         ("0.4.11", "Macintosh", "/new"),
     ):

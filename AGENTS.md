@@ -65,8 +65,8 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
   never change `drop`. `/today` is the last mail's listings with the buttons. Nothing is
   rated in the mail itself: its one button, Open in Okimono, goes to the signed page `/rate`
   (`sweep.rate_link`) from fieldkit's `verdict.rate_page` (`web.rate_page`): Good or Bad per
-  statue, a second press takes it off. An iPhone whose app is new enough
-  (`since=` in `web.py`, against the last phone to call) is handed on to `okimono://rate`, whose
+  statue, a second press takes it off. On iPhone and iPad the web page offers a
+  button for `okimono://rate`, whose
   screen reads and presses through `/api/v1/rate`, served by the same call. A mail with no
   listings opens New instead, through fieldkit's `/open`. `/mail/rate` (`web.mail_rate`) only
   serves the Good and Bad links in mails sent before 2026-12-15; remove it after 2027-01-15.
