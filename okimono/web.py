@@ -49,23 +49,30 @@ def mail_rate(db: DB):
         name = db.one("SELECT name FROM listings WHERE id = ?", int(asked))["name"]
         there = f"/listing/{asked}"
         if not back:
-            held = views.rated_id(db, int(asked))
-            had = votes.of(db, [held]).get(held) or {"rating": "", "reasons": []}
-            left = votes.rev(db, held)
-            if had["rating"] != rating:  # pressed again it changes nothing: a bad keeps its reasons
-                left = (votes.put(db, held, rating) or ("", left))[1]
-                views.settle(db, held)
+            with db.tx() as c:
+                group = votes.group(c, int(asked))
+            if group is None:
+                raise HTTPException(404)
+            held = group.held
+            had = group.vote or {"rating": "", "reasons": []}
+            left = group.version
+            if had["rating"] != rating:
+                try:
+                    changed = votes.change(db, int(asked), rating, left)
+                except verdict.Stale as e:
+                    raise HTTPException(409, "The rating changed. Reload the listing.") from e
+                if changed is None:
+                    raise HTTPException(404)
+                left = changed[1].version
             kept = {"held": held, "was": had["rating"], "why": ",".join(had["reasons"])}
             return f"Rated {rating}", f"{name} is rated {rating}.", there, kept | {"version": left}
         key, seen = fields.get("held", ""), fields.get("version", "")
         try:
             if not key.isdecimal() or not seen.isdecimal():
                 raise verdict.Stale(0)
-            if fields.get("was"):
-                why = [k for k in fields.get("why", "").split(",") if k]
-                votes.put(db, int(key), fields["was"], why, seen=int(seen))
-            else:
-                votes.clear(db, int(key), seen=int(seen))
+            why = [k for k in fields.get("why", "").split(",") if k]
+            if not votes.change(db, int(asked), fields.get("was", ""), int(seen), why):
+                raise verdict.Stale(0)
         except verdict.Stale:
             return "Left as it is", f"{name} has changed since, so nothing was changed.", there
         if not fields.get("was"):
@@ -87,9 +94,12 @@ def rate_page(db: DB):
             *ids,
         )
         found = []
+        with db.tx() as c:
+            rated = votes.groups(c, ids)
         for r in rows:
-            held = views.rated_id(db, r["id"])
-            had = db.one("SELECT rating, rev FROM votes WHERE listing_id = ?", held)
+            group = rated.get(r["id"])
+            if group is None:
+                continue
             found.append(
                 {
                     "key": r["id"],
@@ -97,8 +107,8 @@ def rate_page(db: DB):
                     "url": f"/listing/{r['id']}",
                     "photo": f"/img/{r['photo']}" if r["photo"] else "",
                     "facts": " · ".join(x for x in (r["source"], r["price"]) if x),
-                    "rating": (had["rating"] or "") if had else "",
-                    "version": had["rev"] if had else 0,
+                    "rating": (group.vote or {}).get("rating", ""),
+                    "version": group.version,
                 }
             )
         return found
@@ -106,15 +116,11 @@ def rate_page(db: DB):
     def rate(key: str, rating: str, seen: int | None):
         if not key.isdecimal() or not votes.shown(db, int(key)):
             return None
-        held = views.rated_id(db, int(key))
-        done = (
-            votes.put(db, held, rating, seen=seen) if rating else votes.clear(db, held, seen=seen)
-        )
-        if not done:
+        changed = votes.change(db, int(key), rating, seen)
+        if not changed:
             return None
-        views.settle(db, held)
-        now = views.rated_id(db, int(key))  # a clear can hand the statue back to this listing
-        return done if now == held else (done[0], votes.rev(db, now))
+        before, after = changed
+        return (before.vote or {}).get("rating", ""), after.version
 
     return items, rate
 
@@ -233,14 +239,21 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         )
 
     @app.post("/listing/{listing_id}/vote")
-    def vote(listing_id: int, rating: str = Form(""), back: str = Form("", alias="return")):
+    def vote(
+        listing_id: int,
+        rating: str = Form(""),
+        back: str = Form("", alias="return"),
+        version: int | None = Form(None),
+    ):
         if not votes.shown(db, listing_id):
             raise pages.not_found("Listing not found", "Open New", "/new")
         try:
-            votes.click(db, held := views.rated_id(db, listing_id), rating)
+            if not votes.change(db, listing_id, rating, version, toggle=True):
+                raise pages.not_found("Listing not found", "Open New", "/new")
+        except verdict.Stale as e:
+            raise HTTPException(409, "The rating changed. Reload the listing.") from e
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-        views.settle(db, held)
         # Back to the card that was rated on the list, or to the listing's own page.
         target = f"/today#l{listing_id}" if back == "/today" else f"/listing/{listing_id}"
         return RedirectResponse(target, status_code=303)

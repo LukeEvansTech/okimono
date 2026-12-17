@@ -74,5 +74,6 @@
   "photos_note": "",
   "reading": "",
   "text": ["A resin statue.", "Limited to 300 pieces."],
-  "tags": ["Statue", "Pre-order"]
+  "tags": ["Statue", "Pre-order"],
+  "vote_version": 1805840359673787
 }

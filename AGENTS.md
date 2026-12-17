@@ -54,8 +54,8 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
   (`python -m okimono load`, or the Runs page). Tests use made-up records only.
 - **A rating is Luke's, and only of what is shown.** `votes` holds one per listing: good, or
   bad, with reasons from `votes.REASONS` or none (the phone's swipe gives none). The page's
-  buttons toggle (`votes.click`),
-  the phone sets the end state (`votes.put`), and both refuse a listing with no page.
+  buttons toggle, the phone sets the end state, and both refuse a listing with no page.
+  `votes.change` checks the displayed group version and writes the whole group atomically.
   Every write goes through fieldkit's `verdict.put` on the `votes` table (`rev` is its
   version; a cleared rating leaves the row with a NULL rating, so read with
   `rating IS NOT NULL`).

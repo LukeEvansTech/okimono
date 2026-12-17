@@ -7,6 +7,7 @@ import re
 import sqlite3
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -77,6 +78,7 @@ def fake_run(started):
 @pytest.fixture
 def made(tmp_path, monkeypatch):
     monkeypatch.setenv("OKIMONO_DATA", str(tmp_path))
+    monkeypatch.setattr(votes, "time", lambda: 1700000000)
     monkeypatch.setattr(phone.scheduler, "next_time", lambda *a: NEXT)
     s = config.load()
     db = open_db(s.common.db_path)
@@ -362,7 +364,7 @@ def test_a_listing_is_rated_from_the_phone(made):
         "why": [],
     }
     assert client.get("/listing/7").status_code == 200 and client.get("/today").status_code == 200
-    assert client.delete("/api/v1/listings/7/vote").json() == {"vote": None}
+    assert client.delete("/api/v1/listings/7/vote").json()["vote"] is None
     assert votes.of(db, [7]) == {}
     # bad on the second shop's listing of a statue puts the statue away too
     votes.clear(db, 1)  # the seed's good on the first listing would stand over it
@@ -375,8 +377,7 @@ def test_a_listing_is_rated_from_the_phone(made):
         2: {"rating": "bad", "reasons": ["style"], "word": "Bad: Not a style I like"}
     }
     assert (
-        client.delete("/api/v1/listings/1/vote").json() == {"vote": None}
-        and votes.of(db, [2]) == {}
+        client.delete("/api/v1/listings/1/vote").json()["vote"] is None and votes.of(db, [2]) == {}
     )
     # both rated before they were linked: either one's page edits the one rating, and the
     # other is gone
@@ -568,10 +569,13 @@ def test_every_listing_a_mail_named_is_rated_on_one_page(made):
 def test_the_phone_is_refused_a_rating_made_from_a_stale_version(made):
     client, db, _ = made
     seed(db)
-    seen = votes.rev(db, 1)
+    seen = client.get("/api/v1/listings/1").json()["vote_version"]
     votes.put(db, 1, "bad")  # changed elsewhere since the phone read it
     late = client.put("/api/v1/listings/1/vote", json={"rating": "good", "version": seen})
-    assert late.status_code == 409 and late.json()["current"] == votes.rev(db, 1)
+    assert (
+        late.status_code == 409
+        and late.json()["current"] == client.get("/api/v1/listings/1").json()["vote_version"]
+    )
     assert votes.of(db, [1])[1]["rating"] == "bad"
     # a listing never rated reads as version 0, and a first rating from that is taken
     first = {"rating": "good", "version": votes.rev(db, 7)}
@@ -579,7 +583,7 @@ def test_the_phone_is_refused_a_rating_made_from_a_stale_version(made):
         first["version"] == 0
         and client.put("/api/v1/listings/7/vote", json=first).status_code == 200
     )
-    now = {"rating": "good", "version": votes.rev(db, 1)}
+    now = {"rating": "good", "version": late.json()["current"]}
     assert client.put("/api/v1/listings/1/vote", json=now).json()["vote"]["rating"] == "good"
 
 
@@ -705,3 +709,53 @@ def test_an_existing_database_gets_the_seen_column(tmp_path):
     c.commit()
     c.close()
     assert "seen" in [r[1] for r in open_db(path).all("PRAGMA table_info(listings)")]
+
+
+def test_only_one_first_rating_can_win(made):
+    _, db, _ = made
+    seed(db)
+    start = threading.Barrier(2)
+
+    def rate(value):
+        start.wait(timeout=5)
+        try:
+            return votes.put(db, 7, value, seen=0)
+        except verdict.Stale:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        results = list(workers.map(rate, ["good", "bad"]))
+    assert sum(bool(r) for r in results) == 1
+    assert votes.of(db, [7])[7]["rating"] == ("good" if results[0] else "bad")
+
+
+def test_failure_writing_reasons_rolls_back_verdict_and_revision(made):
+    _, db, _ = made
+    seed(db)
+    previous = db.one("SELECT * FROM votes WHERE listing_id = 4")
+    db.run(
+        "CREATE TRIGGER fail_reason BEFORE UPDATE OF reasons ON votes "
+        " BEGIN SELECT RAISE(ABORT, 'test rollback'); END"
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="test rollback"):
+        votes.put(db, 4, "good", seen=previous["rev"])
+    assert db.one("SELECT * FROM votes WHERE listing_id = 4") == previous
+
+
+def test_a_later_twin_vote_survives_stale_undo_and_a_stale_page(made):
+    client, db, _ = made
+    seed(db)
+    target = "/api/v1/listings/1/vote"
+    page = client.get("/listing/1").text
+    version = int(re.search(r'name="version" value="(\d+)"', page).group(1))
+    assert client.get("/api/v1/listings/2").json()["vote_version"] == version
+    votes.put(db, 2, "bad", ["price"])
+    stale = client.put(target, json={"rating": "", "version": version})
+    assert stale.status_code == 409
+    assert client.delete(target, params={"version": version}).status_code == 409
+    old = client.post("/listing/1/vote", data={"rating": "good", "version": version})
+    assert old.status_code == 409
+    assert votes.of(db, [2])[2]["reasons"] == ["price"]
+    saved = client.put(target, json={"rating": "", "version": stale.json()["current"]})
+    assert saved.json()["vote"] is None and not votes.of(db, [1, 2])
+    assert saved.json()["vote_version"] == client.get("/api/v1/listings/1").json()["vote_version"]
