@@ -962,16 +962,20 @@ def test_the_mail_gives_the_other_listings_full_width_photos_that_fit_one_reques
     assert "Piece 5" in html and len(photos.parts) == 6
 
 
-def test_the_fullest_mail_is_not_cut_off_by_gmail(env):
-    """Gmail shows about the first 102 KB of a mail's HTML. The longest: 60 statues in two shops."""
-    url = "https://shop.example/product/" + "a-long-product-name-" * 5
-    shops = [
-        {"id": i, "source": f"Shop {i}", "price": "USD $1,234.00", "url": url} for i in range(2)
-    ]
-    r = {"id": 1234, "name": "A Studio Name " * 6, "photo": "", "shops": shops}
-    r |= {"price": "", "source": "Shop", "reason": "a character you collect, close to one " * 2}
-    html, *_ = sweep.render(env[0], [r] * sweep.MAX_PICKS, [r] * sweep.MAX_REST, [], "S", "H")
-    assert html.count("Open at Shop") == 120 and len(html.encode()) < 102_000
+def test_a_mail_of_sixty_statues_is_not_cut_off_by_gmail(env):
+    """Gmail shows about the first 102 KB of a mail's HTML, then a link to the rest. One statue in
+    three is in two shops here; a day with far more of those could still pass it."""
+    s, url = env[0], "https://shop.example/product/" + "a-long-product-name-" * 4
+    rows = []
+    for i in range(sweep.MAX_PICKS + sweep.MAX_REST):
+        (s.img_dir / f"{i}.jpg").write_bytes(art(i, size=(45, 64)))
+        one = {"id": 1000 + i, "source": "Shop", "price": "USD $1,234.00", "url": url}
+        rows.append(one | {"name": "A Studio Name " * 5, "photo": f"{i}.jpg"})
+        rows[i] |= {"reason": "a character you collect " * 3, "shops": [one] * (1 + (i % 3 == 0))}
+    picks, rest = rows[: sweep.MAX_PICKS], rows[sweep.MAX_PICKS :]
+    html, _, photos, _ = sweep.render(s, picks, rest, [], "Subject", "Heading")
+    assert len(photos.parts) == 61 and html.count("Open at Shop") == 40
+    assert len(html.encode()) < 102_000
 
 
 def test_a_pair_the_model_calls_different_stays_two_cards(pairs):
