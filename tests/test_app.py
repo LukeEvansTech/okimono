@@ -928,6 +928,56 @@ def test_the_model_decides_for_one_maker_and_character_in_other_words(pairs, sam
     assert len(twins.cards(db, rows)) == (1 if same else 2)
 
 
+def test_the_mail_gives_the_other_listings_full_width_photos_that_fit_one_request(env, monkeypatch):
+    """Photos over what the mail can carry shrink, the picks' after the rest's; one used twice
+    counts once; what cannot fit is left out, and its listing stays."""
+    from PIL import Image  # pylint: disable=import-outside-toplevel
+
+    s = env[0]
+    rows = []
+    for i in range(6):
+        (s.img_dir / f"{i}.jpg").write_bytes(art(i))
+        rows.append(
+            {"id": i, "name": f"Piece {i}", "photo": f"{i}.jpg", "price": "", "source": "Shop"}
+        )
+    picks, rest = [r | {"reason": "a character you collect"} for r in rows[:1]], rows[1:]
+
+    def fit(limit, others=None):
+        monkeypatch.setattr(sweep, "MAX_PHOTO_BYTES", limit)
+        made = sweep.fitted(s, picks, rest if others is None else others)
+        size = sum(map(len, made.values()))
+        assert size <= limit
+        return size, [Image.open(io.BytesIO(j)).height for j in made.values()]
+
+    full, tall = fit(10**9)
+    assert tall == [640] * 6
+    assert fit(full, rest + rest) == (full, tall)
+    assert fit(full - 1)[1] == [640] + [560] * 5
+    html, _, photos, _ = sweep.render(s, picks, rest, [], "Subject", "Heading")
+    assert html.count('width="558"') == 6 and len(photos.parts) == 7  # and the app's icon
+    least = sum(len(sweep.mail.thumb(s.img_dir / r["photo"], 320)) for r in rows)
+    assert fit(least)[1] == [320] * 6
+    assert fit(least - 1)[1] == [320] * 5
+    html, _, photos, _ = sweep.render(s, picks, rest, [], "Subject", "Heading")
+    assert "Piece 5" in html and len(photos.parts) == 6
+
+
+def test_a_mail_of_sixty_statues_is_not_cut_off_by_gmail(env):
+    """Gmail shows about the first 102 KB of a mail's HTML, then a link to the rest. One statue in
+    three is in two shops here; a day with far more of those could still pass it."""
+    s, url = env[0], "https://shop.example/product/" + "a-long-product-name-" * 4
+    rows = []
+    for i in range(sweep.MAX_PICKS + sweep.MAX_REST):
+        (s.img_dir / f"{i}.jpg").write_bytes(art(i, size=(45, 64)))
+        one = {"id": 1000 + i, "source": "Shop", "price": "USD $1,234.00", "url": url}
+        rows.append(one | {"name": "A Studio Name " * 5, "photo": f"{i}.jpg"})
+        rows[i] |= {"reason": "a character you collect " * 3, "shops": [one] * (1 + (i % 3 == 0))}
+    picks, rest = rows[: sweep.MAX_PICKS], rows[sweep.MAX_PICKS :]
+    html, _, photos, _ = sweep.render(s, picks, rest, [], "Subject", "Heading")
+    assert len(photos.parts) == 61 and html.count("Open at Shop") == 40
+    assert len(html.encode()) < 102_000
+
+
 def test_a_pair_the_model_calls_different_stays_two_cards(pairs):
     s, db, state = pairs
     state["same"] = {"same": False}
