@@ -10,7 +10,7 @@ My statue and garage-kit collection, and a daily watch for new listings I might 
   a Monday with nothing says the watch still runs.
 - **One card per statue**: when two shops list the same statue, even under different names, it
   is shown and mailed once, with every shop's price and link. The same photo in two shops is
-  enough; otherwise a similar name and the model, looking at both photos, decide. If it
+  enough; otherwise a similar name, or the same maker and one more word in common, and the model, looking at both photos, decide. If it
   cannot say, both are shown. `python -m okimono twins` links the listings already stored.
 - **Ratings**: every listing can be rated Good, or Bad with or without a reason. A listing rated Bad leaves New and Today. The email opens with
   one button, Open in Okimono: a page holding its listings, where each can be rated Good or Bad

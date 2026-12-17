@@ -68,12 +68,17 @@ def apart(one: str, other: str) -> int:
     return (int(one, 16) ^ int(other, 16)).bit_count()
 
 
+def plain(name: str) -> str:
+    """A name in lower case, every character in its usual form."""
+    # Shops disagree on accents ("Pokémon", "Pokemon"): drop the Latin ones.
+    bare = re.sub("[\u0300-\u036f]", "", unicodedata.normalize("NFKD", name))
+    return unicodedata.normalize("NFKC", bare).casefold()
+
+
 def tokens(name: str) -> set[str]:
     """The informative words of a listing's name: lower case, brackets of any style and
     punctuation gone, scale and size gone, noise words gone."""
-    # Shops disagree on accents ("Pokémon", "Pokemon"): drop the Latin ones.
-    plain = re.sub("[\u0300-\u036f]", "", unicodedata.normalize("NFKD", name))
-    text = SCALE.sub(" ", unicodedata.normalize("NFKC", plain).casefold())
+    text = SCALE.sub(" ", plain(name))
     return {w for w in re.findall(r"\w+", text) if w not in NOISE}
 
 
@@ -86,10 +91,34 @@ def alike(one: str, other: str) -> int:
     return shared if shared >= 2 and len(a) - shared <= len(a) // 4 else 0
 
 
+def maker(name: str) -> list[str]:
+    """The words before "Studio" in a name, [] when it names no studio. A shop may put the
+    series first ("Love and Deepspace Summer Studio"), so only the last of them are the maker's."""
+    text = re.sub(r"【[^】]*】|\[[^\]]*\]", " ", plain(name))
+    found = re.search(r"([^–—|()]*?)\s*\bstudios?\b", text)
+    return re.findall(r"\w+", found[1]) if found else []
+
+
+def few(one: str, other: str) -> int:
+    """How many words two names share besides the maker, when both name the same one, else 0.
+    Shops word one statue differently ("Ship Commander", "Fleet Colonel"), so names too far
+    apart for ``alike`` are still worth a question when the maker and the character or the
+    series agree. Words of one or two letters ("x", "vs") say nothing."""
+    a, b = sorted((maker(one), maker(other)), key=len)
+    if not a or b[-len(a) :] != a:
+        return 0
+    return sum(len(w) > 2 for w in (tokens(one) & tokens(other)) - set(a))
+
+
 def candidates(name: str, others: list[tuple[int, str]], cap: int = MAX_CANDIDATES) -> list[int]:
-    """The ids, best overlap first, of the (id, name) pairs that could be the same statue."""
-    scored = [(alike(name, n), i) for i, n in others]
-    return [i for s, i in sorted((x for x in scored if x[0]), key=lambda x: (-x[0], x[1]))][:cap]
+    """The ids of the (id, name) pairs that could be the same statue: the names that read
+    alike, best overlap first, then those that share the maker and little else."""
+    scored = []
+    for i, n in others:
+        close = alike(name, n)
+        if close or few(name, n):
+            scored.append((-close, 0 if close else -few(name, n), i))
+    return [i for *_, i in sorted(scored)][:cap]
 
 
 def head(r: dict) -> int:
@@ -257,8 +286,8 @@ def group(
     linked = sum(by_photo(db, r, pool) for r in mail)
     if not model.on:
         return linked
-    # Picks and the rest have their own candidates, so neither crowds the other out, and a pair
-    # of picks is asked about before any other pair.
+    # Picks and the rest have their own candidates, so neither crowds the other out. A pair of
+    # picks is asked about before any other pair, then names that read alike before the rest.
     pairs = [
         (r, shown[i])
         for r in mail
@@ -272,7 +301,12 @@ def group(
             ],
         )
     ]
-    pairs.sort(key=lambda x: -sum(p["liked"] >= 2 for p in x))
+    pairs.sort(
+        key=lambda x: (
+            -sum(p["liked"] >= 2 for p in x),
+            not alike(x[0]["name"], x[1]["name"]),
+        )
+    )
     for r, p in pairs:
         mine = db.one("SELECT id, twin_of FROM listings WHERE id = ?", r["id"])
         theirs = db.one("SELECT id, twin_of FROM listings WHERE id = ?", p["id"])

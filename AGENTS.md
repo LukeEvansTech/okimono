@@ -86,7 +86,8 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
   (`photo_hash`, a difference hash, at most `MAX_BITS` apart; one shared by more than four
   listings of any kind, picks or not, is a placeholder and links nothing) links with no
   question; otherwise a name match plus the model's yes on both
-  photos. Every listing in the mail is compared, the picks first, so a pair that is not for Luke
+  photos. Names match when they read alike (`alike`), or, asked after those, when they name the same
+  studio and share one more word (`few`): shops word one statue differently. Every listing in the mail is compared, the picks first, so a pair that is not for Luke
   is still one card. No photo, no model or no answer means not the same: both are shown. A group shows
   only its judged, undropped members, and a new shop's listing of a statue already mailed is
   mailed, as a pick when the statue is one: a new shop is a new chance to buy it. Picks are compared for `RECENT_DAYS` after they were first seen, whether
