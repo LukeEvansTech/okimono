@@ -535,11 +535,12 @@ def test_every_listing_a_mail_named_is_rated_on_one_page(made):
     assert "1 item from this mail is no longer here" in page
     assert 'value="good"' in page and 'value="maybe"' not in page  # Good and Bad only
     k, sig = dict(re.findall(r'name="(k|sig)" value="([^"]*)"', page)).values()
-    # the app link hands an iPhone on to the app, which reads the same list through the API
+    # the page offers a link to the app, which reads the same list through the API
     iphone = {"user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)"}
     client.get("/api/v1/status", headers={"user-agent": "Okimono/0.4.11 (21; iOS 27.2)"})
     handed = client.get(path, headers=iphone, follow_redirects=False)
-    assert handed.headers["location"].startswith("okimono://rate?k=")
+    assert handed.status_code == 200 and 'href="okimono://rate?k=' in handed.text
+    assert 'id="rate-0"' in handed.text
     listed = client.get("/api/v1/rate", params={"k": k, "sig": sig}).json()
     assert [i["item"] for i in listed["items"]] == [0, 1] and listed["listed"] == 3
     js = {"accept": "application/json"}
