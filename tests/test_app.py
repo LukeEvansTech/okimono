@@ -962,6 +962,18 @@ def test_the_mail_gives_the_other_listings_full_width_photos_that_fit_one_reques
     assert "Piece 5" in html and len(photos.parts) == 6
 
 
+def test_the_fullest_mail_is_not_cut_off_by_gmail(env):
+    """Gmail shows about the first 102 KB of a mail's HTML. The longest: 60 statues in two shops."""
+    url = "https://shop.example/product/" + "a-long-product-name-" * 5
+    shops = [
+        {"id": i, "source": f"Shop {i}", "price": "USD $1,234.00", "url": url} for i in range(2)
+    ]
+    r = {"id": 1234, "name": "A Studio Name " * 6, "photo": "", "shops": shops}
+    r |= {"price": "", "source": "Shop", "reason": "a character you collect, close to one " * 2}
+    html, *_ = sweep.render(env[0], [r] * sweep.MAX_PICKS, [r] * sweep.MAX_REST, [], "S", "H")
+    assert html.count("Open at Shop") == 120 and len(html.encode()) < 102_000
+
+
 def test_a_pair_the_model_calls_different_stays_two_cards(pairs):
     s, db, state = pairs
     state["same"] = {"same": False}

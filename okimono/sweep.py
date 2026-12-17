@@ -14,6 +14,7 @@ import hashlib
 import io
 import json
 import logging
+import re
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -490,6 +491,7 @@ def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     ctx["link"] = c.link
     tpl = ENV.get_template("mail.html")
     html = tpl.render(src=photos.src, icon=photos.src("icon"), **ctx)
+    html = re.sub(r"\n\s+", "\n", html)  # Gmail cuts off a mail past 102 KB; 14% was blank space
     web = tpl.render(
         src=lambda k: f"/img/{k}" if k else "", icon="/design/icons/okimono.svg", **ctx
     )
