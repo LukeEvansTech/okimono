@@ -33,10 +33,10 @@ ENV = Environment(
 )
 MAX_PICKS, MAX_REST = 20, 40
 # The mail goes out in one Microsoft Graph request, which may hold 4 MB, and its photos are
-# base64 twice by then. Over that it is lost after the relay has taken it, so the photos of the
-# lesser listings shrink until all of them fit.
+# base64 twice by then. Over that it is lost after the relay has taken it, so the photos
+# shrink until all of them fit.
 MAX_PHOTO_BYTES = 1_900_000
-REST_SIDES = (640, 560, 480, 400, 320)
+SIDES = (640, 560, 480, 400, 320)
 MAX_DETAIL_TRIES = 3
 HASH_PER_SWEEP = 300
 PAGE_DROP = "hidden: a photo on its page"
@@ -435,20 +435,22 @@ def rate_link(db: DB, s: Settings, picks: list, rest: list) -> str:
     return verdict.rate_app_link(db, s.common, RATE_PAGE, [r["id"] for r in picks + rest])
 
 
-def fitted(s: Settings, picks: list, rest: list) -> list[tuple[dict, bytes]]:
-    """Each listing that has a photo with its JPEG for the mail, ``MAX_PHOTO_BYTES`` in all: the
-    picks' at full size, the rest's as large as that leaves room for."""
-
-    def at(rows: list, side: int) -> list[tuple[dict, bytes]]:
-        made = ((r, mail.thumb(s.img_dir / r["photo"], side)) for r in rows if r["photo"])
-        return [(r, jpeg) for r, jpeg in made if jpeg]
-
-    big, small = at(picks, REST_SIDES[0]), []
-    for side in REST_SIDES:
-        small = at(rest, side)
-        if sum(len(jpeg) for _, jpeg in big + small) <= MAX_PHOTO_BYTES:
-            break
-    return big + small
+def fitted(s: Settings, picks: list, rest: list) -> dict[str, bytes]:
+    """The mail's photos by file name, the picks' first, ``MAX_PHOTO_BYTES`` in all. The rest's
+    shrink first, then the picks'; what still does not fit is left out, from the end."""
+    made: dict[str, bytes] = {}
+    full, least = SIDES[0], SIDES[-1]
+    for big, small in [(full, x) for x in SIDES] + [(x, least) for x in SIDES[1:]]:
+        made = {}
+        for r, side in [(r, big) for r in picks] + [(r, small) for r in rest]:
+            if r["photo"] and r["photo"] not in made:
+                if jpeg := mail.thumb(s.img_dir / r["photo"], side):
+                    made[r["photo"]] = jpeg
+        if sum(map(len, made.values())) <= MAX_PHOTO_BYTES:
+            return made
+    while sum(map(len, made.values())) > MAX_PHOTO_BYTES:
+        made.popitem()
+    return made
 
 
 def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -466,8 +468,8 @@ def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     c = s.common
     photos = mail.Photos(domain=c.name, limit=MAX_PICKS + MAX_REST + 1)
     photos.add("icon", design.icon_jpeg("okimono"))
-    for r, jpeg in fitted(s, picks, rest):
-        photos.add(r["photo"], jpeg)
+    for name, jpeg in fitted(s, picks, rest).items():
+        photos.add(name, jpeg)
     ctx = {
         "picks": picks,
         "rest": rest,
