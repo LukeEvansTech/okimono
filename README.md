@@ -18,6 +18,8 @@ My statue and garage-kit collection, and a daily watch for new listings I might 
   judges new listings.
 - **A page per listing**: the shop's photos (up to 12, at up to 1600 pixels), with the scale,
   size, deposit and release date its description states.
+- **Hidden listings** in the phone’s Settings lets you clear a Bad rating or restore a listing
+  hidden by a later photo check. Restoring keeps only the original approved cover photo.
 - **Likes**: the characters I collect per franchise and the ones I never want, edited in the app.
 
 Nothing sexualised is shown or mailed. Shops label some of it, so a keyword list hides those

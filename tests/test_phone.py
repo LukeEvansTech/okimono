@@ -103,7 +103,7 @@ def listing(db, lid, source, name, liked, **kw):
         "url": f"https://shop.example/{lid}",
         "price": "£299.00",
         "tags": '["Statue", "Pre-order"]',
-        "first_seen": f"2026-01-0{lid % 3 + 1} 07:0{lid}:00",
+        "first_seen": f"2026-01-0{lid % 3 + 1} 07:{lid % 60:02d}:00",
         "last_seen": "2026-01-02 07:00:00",
         "liked": liked,
         "reason": f"{name} matches a character you collect" if liked >= 2 else "",
@@ -167,6 +167,70 @@ def test_answers_are_the_recorded_ones(made, path, name):
     client, db, _ = made
     seed(db)
     assert client.get(path).json() == fixture(name)
+
+
+def test_hidden_restores_only_current_page_drops_and_clears_bad_using_the_shown_version(made):
+    client, db, _ = made
+    seed(db)
+    item = sweep.collect.Item(
+        "k10",
+        "Gull at dawn",
+        "https://shop.example/10",
+        "",
+        "",
+        ["Statue", "Pre-order"],
+        "Sample Figures",
+    )
+    listing(
+        db,
+        10,
+        item.source,
+        item.name,
+        2,
+        judged_as=sweep.sig(item),
+        dropped=1,
+        reason=sweep.PAGE_DROP,
+        detail="",
+    )
+    listing(db, 11, item.source, "Renamed", 2, judged_as="old", dropped=1, reason=sweep.PAGE_DROP)
+    listing(db, 12, item.source, "Keyword", 0, dropped=1, reason="hidden by a keyword")
+    listing(db, 13, item.source, item.name, 0)
+    sweep.record(db, 13, item, (True, 0, sweep.PAGE_DROP))
+    db.run("UPDATE listings SET judged = NULL WHERE id = 13")
+    assert sweep.record_same(
+        db, dict(db.one("SELECT * FROM listings WHERE id = 13")), item, (True, 0, sweep.PAGE_DROP)
+    )
+    assert not db.one("SELECT reason FROM listings WHERE id = 13")["reason"]
+    hidden = client.get("/api/v1/hidden").json()
+    assert hidden == fixture("hidden.json")
+    for lid in (1, 4, 5, 6, 11, 12, 13, 99):
+        assert client.post(f"/api/v1/listings/{lid}/restore").status_code == 409
+    assert client.get("/api/v1/listings/10").status_code == 404
+    assert client.post("/api/v1/listings/10/restore").json() == {"id": 10}
+    assert client.post("/api/v1/listings/10/restore").status_code == 409
+    shown = client.get("/api/v1/listings/10").json()
+    assert shown["photos"] == ["/img/p10.jpg"] and not shown["reading"] and not shown["vote"]
+    assert client.get("/listing/10").status_code == 200
+    assert 10 in [r["id"] for r in views.new_cards(db)["picks"]]
+    clear = {"rating": "", "version": hidden["items"][1]["vote_version"]}
+    assert client.put("/api/v1/listings/4/vote", json=clear).json()["vote"] is None
+    assert client.get("/api/v1/hidden").json() == {"items": []}
+
+
+def test_hidden_has_one_row_per_bad_statue_and_a_changed_rating_is_safe(made):
+    client, db, _ = made
+    seed(db)
+    votes.put(db, 1, "bad")
+    votes.put(db, 2, "bad")
+    rows = client.get("/api/v1/hidden").json()["items"]
+    assert sorted(r["id"] for r in rows) == [1, 4]
+    version = next(r["vote_version"] for r in rows if r["id"] == 1)
+    votes.change(db, 2, "good", version)
+    assert (
+        client.put("/api/v1/listings/1/vote", json={"rating": "", "version": version}).status_code
+        == 409
+    )
+    assert client.get("/api/v1/listings/1").json()["vote"]["rating"] == "good"
 
 
 def test_filters_and_paging_follow_the_pages(made, monkeypatch):

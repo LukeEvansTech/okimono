@@ -438,6 +438,28 @@ def test_a_listing_page_is_read_again_until_it_is_whole(page):
         assert max(big.size) == 1600  # the page's copy, not the mail's small one
 
 
+@pytest.mark.parametrize("clear", [True, False])
+def test_restoration_outlasts_an_inflight_gallery_read(page, monkeypatch, clear):
+    s, db, _, reads, listing = page
+    before = listing()
+    model = FakeModel([{"drop": True}])
+    sweep.fill_detail(db, s, model, before)
+    assert sweep.restore(db, before["id"])
+    monkeypatch.setattr(judge, "gallery", lambda *_: clear)
+    assert sweep.fill_detail(db, s, model, before) == {"restored": True, "complete": True}
+    assert not listing()["dropped"]
+    assert sweep.fill_detail(db, s, model, listing()) == {"restored": True, "complete": True}
+    assert len(reads) == 2
+
+
+def test_late_gallery_cannot_replace_the_new_verdict_detail(page):
+    s, db, _, _, listing = page
+    before = listing()
+    db.run("UPDATE listings SET judged_as = 'different' WHERE id = ?", before["id"])
+    assert sweep.fill_detail(db, s, FakeModel([{"drop": False}]), before) == {}
+    assert not listing()["detail"]
+
+
 def test_a_page_photo_is_shown_only_once_the_model_has_cleared_it(page):
     s, db, _, _, listing = page
     held = sweep.fill_detail(db, s, FakeModel([None]), listing())

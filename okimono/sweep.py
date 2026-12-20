@@ -39,7 +39,9 @@ MAX_PHOTO_BYTES = 1_900_000
 SIDES = (640, 560, 480, 400, 320)
 MAX_DETAIL_TRIES = 3
 HASH_PER_SWEEP = 300
+# Reserved for a failed gallery check. Never accept this marker from a model reason.
 PAGE_DROP = "hidden: a photo on its page"
+RESTORED = json.dumps({"complete": True, "restored": True})
 HEARTBEAT = "heartbeat_week"
 LAST_MAIL = "last_mail"
 HELD = "held_notes"
@@ -226,10 +228,43 @@ def photo(db: DB, s: Settings, listing: dict) -> str:
     return name
 
 
+def restorable(r: dict) -> bool:
+    """Only a page photo can hide a previously cleared listing. A shop may since have
+    changed the title, tags or link while it was hidden."""
+    if not (r["dropped"] and r["reason"] == PAGE_DROP and r["judged"] and r["judged_as"]):
+        return False
+    item = collect.Item(
+        r["key"], r["name"], r["url"], r["price"], r["image"], json.loads(r["tags"]), r["source"]
+    )
+    return sig(item) == r["judged_as"]
+
+
+def restore(db: DB, listing_id: int) -> bool:
+    """Keep the cleared cover only. A completed detail prevents another gallery read."""
+    with db.tx() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row = c.execute("SELECT * FROM listings WHERE id = ?", (listing_id,)).fetchone()
+        if not row or not restorable(dict(row)):
+            return False
+        c.execute(
+            "UPDATE listings SET dropped = 0, reason = ?, detail = ? WHERE id = ?",
+            ("Restored from Hidden listings.", RESTORED, listing_id),
+        )
+        return True
+
+
 def detail_done(listing: dict) -> bool:
     """Whether the listing's own page is read for good: whole, or tried often enough."""
     old = json.loads(listing["detail"]) if listing["detail"] else {}
     return bool(old) and (old.get("complete", True) or old.get("tries", 0) >= MAX_DETAIL_TRIES)
+
+
+def _stored_detail(db: DB, listing_id: int) -> dict:
+    """Another read can hide or restore this listing while the shop is answering."""
+    r = db.one("SELECT detail, dropped, judged FROM listings WHERE id = ?", listing_id)
+    if not r or r["dropped"] or r["judged"] is None:
+        return {"dropped": True}
+    return json.loads(r["detail"] or "{}")
 
 
 def fill_detail(db: DB, s: Settings, model: LLM, listing: dict) -> dict:
@@ -245,7 +280,7 @@ def fill_detail(db: DB, s: Settings, model: LLM, listing: dict) -> dict:
         got = sources.detail(listing["source"], listing["key"], listing["url"], listing["image"])
     except Exception as e:  # pylint: disable=broad-exception-caught
         log.warning("detail for listing %s failed: %s", listing["id"], type(e).__name__)
-        return old
+        return _stored_detail(db, listing["id"])
     files, missed = [], 0
     was: dict[str, set[str]] = {}  # cropped name -> the names it came from
     for url in got["images"]:
@@ -263,13 +298,19 @@ def fill_detail(db: DB, s: Settings, model: LLM, listing: dict) -> dict:
     if fresh:
         shots = [images.as_jpeg((s.img_dir / f).read_bytes(), 768) for f in fresh]
         clear = judge.gallery(db, model, listing["name"], [x for x in shots if x])
+    # The web and phone can read the same gallery concurrently. A late answer must
+    # not overwrite a restoration, or a decision for a different version of the listing.
+    current = (
+        " WHERE id = ? AND dropped = 0 AND detail != ? AND judged_as = ? AND judged IS NOT NULL"
+    )
+    expected = (listing["id"], RESTORED, listing["judged_as"])
     if clear is False:
         db.run(
-            "UPDATE listings SET dropped = 1, reason = ?, detail = '' WHERE id = ?",
+            "UPDATE listings SET dropped = 1, reason = ?, detail = ''" + current,
             PAGE_DROP,
-            listing["id"],
+            *expected,
         )
-        return {"dropped": True}
+        return _stored_detail(db, listing["id"])
     facts = judge.facts(db, model, got["text"])
     detail = {
         "photos": cleared + fresh if clear else cleared,
@@ -280,8 +321,8 @@ def fill_detail(db: DB, s: Settings, model: LLM, listing: dict) -> dict:
         "tries": old.get("tries", 0) + 1,
     }
     # Stored even when empty, so the count of tries is kept and the retries end.
-    db.run("UPDATE listings SET detail = ? WHERE id = ?", json.dumps(detail), listing["id"])
-    return detail
+    db.run("UPDATE listings SET detail = ?" + current, json.dumps(detail), *expected)
+    return _stored_detail(db, listing["id"])
 
 
 def judge_new(db: DB, s: Settings, model: LLM, prof: dict, new: list[collect.Item]) -> dict:
@@ -368,7 +409,7 @@ def record(db: DB, listing_id: int, i: collect.Item, got: tuple[bool, int, str])
         " WHERE id = ? AND reason != ?",
         int(got[0]),
         got[1],
-        got[2],
+        got[2] if got[2] != PAGE_DROP else "",
         runs.now(),
         sig(i),
         listing_id,
@@ -654,7 +695,7 @@ def record_same(db: DB, r: dict, i: collect.Item, got: tuple[bool, int, str]) ->
         " WHERE id = ? AND judged IS NULL AND name = ? AND tags = ? AND url = ? AND image = ?",
         int(got[0]),
         got[1],
-        got[2],
+        got[2] if got[2] != PAGE_DROP else "",
         runs.now(),
         sig(i),
         r["id"],

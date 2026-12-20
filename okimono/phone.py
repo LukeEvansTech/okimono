@@ -221,6 +221,16 @@ def mount(  # pylint: disable=too-many-locals
             "tags": shown["tags"],
         }
 
+    @app.get("/api/v1/hidden")
+    def hidden() -> dict[str, Any]:
+        return {"items": views.hidden(db)}
+
+    @app.post("/api/v1/listings/{listing_id}/restore")
+    def restore_listing(listing_id: int) -> dict[str, int]:
+        if not sweep.restore(db, listing_id):
+            raise api.Problem(409, "This listing has changed. Refresh Hidden listings.")
+        return {"id": listing_id}
+
     @app.get("/api/v1/today")
     def today() -> dict[str, Any]:
         mail = views.last_mail_cards(db)
