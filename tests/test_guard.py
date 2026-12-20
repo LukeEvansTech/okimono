@@ -35,6 +35,7 @@ WRITES = [
     ("POST", "/runs/now", {}),
     ("PUT", "/api/v1/likes", {"json": {"seen": "x", "never": "Somebody"}}),
     ("POST", "/api/v1/sweep", {}),
+    ("POST", "/api/v1/listings/1/restore", {}),
 ]
 
 

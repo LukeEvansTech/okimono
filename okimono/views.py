@@ -96,6 +96,34 @@ NEWEST = " ORDER BY first_seen DESC, liked DESC, name"
 NEW_LIMIT = 300
 
 
+def hidden(db: DB) -> list[dict]:
+    """Only names and shops. The rejected gallery is never served. A Bad rating
+    belongs to the statue, so offer its current holder and revision just once."""
+    with db.tx() as c:
+        c.execute("BEGIN")
+        rows = c.execute(
+            "SELECT l.* FROM listings l LEFT JOIN votes v ON v.listing_id = l.id"
+            " WHERE l.judged IS NOT NULL AND ((l.dropped = 1 AND l.reason = ?)"
+            " OR (l.dropped = 0 AND v.rating = 'bad'))"
+            " ORDER BY l.dropped DESC, v.at DESC, l.first_seen DESC, l.id DESC",
+            (sweep.PAGE_DROP,),
+        ).fetchall()
+        groups = votes.groups(c, [r["id"] for r in rows if not r["dropped"]])
+    result = []
+    for r in rows:
+        item = {key: r[key] for key in ("id", "name", "source")}
+        if r["dropped"]:
+            if sweep.restorable(dict(r)):
+                result.append(
+                    item | {"reason": "Hidden after the photo check", "vote_version": None}
+                )
+        else:
+            group = groups[r["id"]]
+            if group.held == r["id"] and group.vote and group.vote["rating"] == "bad":
+                result.append(item | {"reason": group.vote["word"], "vote_version": group.version})
+    return result
+
+
 def new_cards(db: DB) -> dict[str, list[dict]]:
     """New's cards, one per statue, split into its two parts."""
     return _cards(db, db.all(f"{SHOWN}{NEWEST} LIMIT ?", NEW_LIMIT))

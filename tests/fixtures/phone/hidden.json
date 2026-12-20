@@ -1,0 +1,18 @@
+{
+  "items": [
+    {
+      "id": 10,
+      "name": "Gull at dawn",
+      "source": "Sample Figures",
+      "reason": "Hidden after the photo check",
+      "vote_version": null
+    },
+    {
+      "id": 4,
+      "name": "Robot pilot",
+      "source": "Example Collectibles",
+      "reason": "Bad: Not a character I collect, Too expensive",
+      "vote_version": 1700000001
+    }
+  ]
+}
