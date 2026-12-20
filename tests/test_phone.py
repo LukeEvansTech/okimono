@@ -196,6 +196,11 @@ def test_hidden_restores_only_current_page_drops_and_clears_bad_using_the_shown_
     listing(db, 12, item.source, "Keyword", 0, dropped=1, reason="hidden by a keyword")
     listing(db, 13, item.source, item.name, 0)
     sweep.record(db, 13, item, (True, 0, sweep.PAGE_DROP))
+    db.run("UPDATE listings SET judged = NULL WHERE id = 13")
+    assert sweep.record_same(
+        db, dict(db.one("SELECT * FROM listings WHERE id = 13")), item, (True, 0, sweep.PAGE_DROP)
+    )
+    assert not db.one("SELECT reason FROM listings WHERE id = 13")["reason"]
     hidden = client.get("/api/v1/hidden").json()
     assert hidden == fixture("hidden.json")
     for lid in (1, 4, 5, 6, 11, 12, 13, 99):

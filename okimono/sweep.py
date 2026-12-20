@@ -259,6 +259,14 @@ def detail_done(listing: dict) -> bool:
     return bool(old) and (old.get("complete", True) or old.get("tries", 0) >= MAX_DETAIL_TRIES)
 
 
+def _stored_detail(db: DB, listing_id: int) -> dict:
+    """Another read can hide or restore this listing while the shop is answering."""
+    r = db.one("SELECT detail, dropped, judged FROM listings WHERE id = ?", listing_id)
+    if not r or r["dropped"] or r["judged"] is None:
+        return {"dropped": True}
+    return json.loads(r["detail"] or "{}")
+
+
 def fill_detail(db: DB, s: Settings, model: LLM, listing: dict) -> dict:
     """Fetch a listing's own page: every photo at full size, the description, and the facts
     in it. The listing's verdict covered its first photo only, so the page's photos are shown
@@ -272,7 +280,7 @@ def fill_detail(db: DB, s: Settings, model: LLM, listing: dict) -> dict:
         got = sources.detail(listing["source"], listing["key"], listing["url"], listing["image"])
     except Exception as e:  # pylint: disable=broad-exception-caught
         log.warning("detail for listing %s failed: %s", listing["id"], type(e).__name__)
-        return old
+        return _stored_detail(db, listing["id"])
     files, missed = [], 0
     was: dict[str, set[str]] = {}  # cropped name -> the names it came from
     for url in got["images"]:
@@ -302,7 +310,7 @@ def fill_detail(db: DB, s: Settings, model: LLM, listing: dict) -> dict:
             PAGE_DROP,
             *expected,
         )
-        return {"dropped": True}
+        return _stored_detail(db, listing["id"])
     facts = judge.facts(db, model, got["text"])
     detail = {
         "photos": cleared + fresh if clear else cleared,
@@ -314,7 +322,7 @@ def fill_detail(db: DB, s: Settings, model: LLM, listing: dict) -> dict:
     }
     # Stored even when empty, so the count of tries is kept and the retries end.
     db.run("UPDATE listings SET detail = ?" + current, json.dumps(detail), *expected)
-    return detail
+    return _stored_detail(db, listing["id"])
 
 
 def judge_new(db: DB, s: Settings, model: LLM, prof: dict, new: list[collect.Item]) -> dict:
