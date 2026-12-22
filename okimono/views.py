@@ -124,8 +124,23 @@ def hidden(db: DB) -> list[dict]:
     return result
 
 
-def new_cards(db: DB) -> dict[str, list[dict]]:
-    """New's cards, one per statue, split into its two parts."""
+def card_words(card: dict) -> str:
+    """What a card is searched by: every shop's name for the statue, the shops and the reasons."""
+    return " ".join(f"{m['name']} {m['source']} {m['reason']}" for m in card["shops"])
+
+
+# A statue's listings are matched together, as its card shows them together.
+FOUND = (
+    " AND COALESCE(twin_of, id) IN (SELECT COALESCE(twin_of, id) FROM listings"
+    " WHERE judged IS NOT NULL AND dropped = 0 GROUP BY COALESCE(twin_of, id)"
+    " HAVING found(?, group_concat(name || ' ' || source || ' ' || reason, ' ')))"
+)
+
+
+def new_cards(db: DB, q: str = "") -> dict[str, list[dict]]:
+    """New's cards, one per statue, split into its two parts. A search looks past the newest."""
+    if q.strip():
+        return _cards(db, db.all(f"{SHOWN}{FOUND}{NEWEST} LIMIT ?", q, NEW_LIMIT))
     return _cards(db, db.all(f"{SHOWN}{NEWEST} LIMIT ?", NEW_LIMIT))
 
 

@@ -7,6 +7,7 @@ import json
 import math
 
 from fieldkit.db import DB
+from fieldkit.find import matches
 
 # The dataset's states, grouped the way the pages show them.
 GROUPS = {
@@ -129,6 +130,12 @@ def owned_counts(db: DB) -> dict[str, int]:
     return dict(sorted(out.items(), key=lambda kv: (-kv[1], kv[0])))
 
 
+def words(i: dict) -> str:
+    """What a piece is searched by: what its row shows but the price, its order number and notes."""
+    keys = ("id", "item", "maker", "franchise", "vendor", "order_ref", "state")
+    return " ".join([*(i[k] for k in keys), *map(str, i["notes"])])
+
+
 def find(db: DB, show: str = "", franchise: str = "", vendor: str = "", q: str = "") -> list[dict]:
     """Records for a page, newest purchase first, undated last."""
     out = []
@@ -144,10 +151,9 @@ def find(db: DB, show: str = "", franchise: str = "", vendor: str = "", q: str =
             continue
         if vendor and d["vendor"] != vendor:
             continue
-        words = " ".join([d["item"], d["maker"], d["vendor"], d["order_ref"], d["id"]]).lower()
-        if q and not all(w in words for w in q.lower().split()):
-            continue
         d["notes"] = json.loads(d["notes"])
+        if not matches(q, words(d)):
+            continue
         d["parcels"] = json.loads(d["parcels"])
         out.append(d)
     return out

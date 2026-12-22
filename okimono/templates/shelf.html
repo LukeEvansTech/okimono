@@ -5,21 +5,23 @@
 {% if empty %}
 <div class="panel">{{ fkp.empty("The collection has not been loaded yet", "Load collection.json on the Runs page.", "Open Runs", "/runs") }}</div>
 {% else %}
+<form class="panel filters" method="get" action="/" data-live="results">
+{% for name, label in (("show", "Show"), ("franchise", "Franchise"), ("vendor", "Seller")) %}
+  {{ fkp.select(name, label, choices[name], f[name]) }}
+{% endfor %}
+  {{ fkp.text("q", "Search", f.q, type="search", grow=true, placeholder="Name, maker, order number or note") }}
+  {{ fkp.buttons("/" if f.show or f.franchise or f.vendor or f.q else "") }}
+</form>
+<div class="stack" id="results">
 <div class="stats">
   {{ fkp.stat("Piece" if items | length == 1 else "Pieces", items | length) }}
   {{ fkp.stat("Paid" ~ (", " ~ note if note else ""), total) }}
 </div>
-<form class="panel filters" method="get" action="/">
-{% for name, label in (("show", "Show"), ("franchise", "Franchise"), ("vendor", "Seller")) %}
-  {{ fkp.select(name, label, choices[name], f[name]) }}
-{% endfor %}
-  {{ fkp.text("q", "Find", f.q, type="search", grow=true, placeholder="Name, maker, order number") }}
-  {{ fkp.buttons("/" if f.show or f.franchise or f.vendor or f.q else "") }}
-</form>
 {% if items %}
 <ul class="grid grid-big">{% for i in items %}{{ piece(i, f) }}{% endfor %}</ul>
 {% else %}
-<div class="panel">{{ fkp.empty("Nothing matches these filters", "", "Clear them", "/") }}</div>
+<div class="panel">{{ fkp.empty("Nothing matches " ~ ("“" ~ f.q ~ "”" if f.q else "these filters"), "", "Clear them", "/") }}</div>
 {% endif %}
+</div>
 {% endif %}
 {% endblock %}

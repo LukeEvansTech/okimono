@@ -9,8 +9,10 @@
   {{ fkp.stat("Orders not yet on the shelf", count) }}
   {{ fkp.stat("Paid so far", total) }}
 </div>
+{{ fkp.finder("orders", placeholder="Name, maker, order number or note") }}
+<div class="stack" id="orders">
 {% for state, items in by_state.items() %}
-<section class="panel">
+<section class="panel" data-find-group>
   {{ fkp.panel_head(state | state_word, items | length) }}
   <div class="scroll" tabindex="0" role="region" aria-label="{{ state | state_word }}">
     <table>
@@ -20,5 +22,6 @@
   </div>
 </section>
 {% endfor %}
+</div>
 {% endif %}
 {% endblock %}

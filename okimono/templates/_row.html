@@ -1,6 +1,6 @@
 {% import "fieldkit_page.html" as fkp %}
 {% macro row(i) -%}
-<tr>
+<tr data-q="{{ i | piece_words }}">
   <td data-label="Record" class="num small">{{ i.id }}</td>
   <td>
     <div class="item"><span>

@@ -164,11 +164,11 @@ def mount(  # pylint: disable=too-many-locals
         return new_parts()
 
     @app.get("/api/v1/new/{group}")
-    def new_cards(request: Request, group: str) -> dict[str, Any]:
+    def new_cards(request: Request, group: str, q: str = "") -> dict[str, Any]:
         page = api.page_number(request)
         if group not in views.NEW_GROUPS:
             raise api.Problem(404, "New has no part by that name.")
-        return window(views.new_cards(db)[group], page, card)
+        return window(views.new_cards(db, q)[group], page, card)
 
     reading: set[int] = set()
     tried: dict[int, float] = {}
