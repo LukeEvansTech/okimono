@@ -153,6 +153,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         maker_line=views.maker_line,
         seller=views.seller,
         state_word=views.state_word,
+        piece_words=collection.words,
+        card_words=views.card_words,
         parcel_line=views.parcel_line,
     )
     tpl.env.globals.update(
@@ -215,7 +217,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             items=items,
             total=total,
             note=note,
-            f={"show": show, "franchise": franchise, "vendor": vendor, "q": q},
+            f={"show": show, "franchise": franchise, "vendor": vendor, "q": q.strip()},
             choices=choices,
             empty=db.one("SELECT 1 FROM collection LIMIT 1") is None,
         )
@@ -253,8 +255,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         )
 
     @app.get("/new", response_class=HTMLResponse)
-    def new(request: Request):
-        cards = views.new_cards(db)
+    def new(request: Request, q: str = ""):
+        cards = views.new_cards(db, q)
         return page(
             request,
             "new.html",
@@ -262,6 +264,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             picks=cards["picks"],
             rest=cards["other"],
             waiting=views.waiting(db),
+            q=q.strip(),
         )
 
     @app.get("/today", response_class=HTMLResponse)
