@@ -131,7 +131,7 @@ def owned_counts(db: DB) -> dict[str, int]:
 
 
 def words(i: dict) -> str:
-    """What a piece is searched by: what its row shows but the price, its order number and notes."""
+    """What a piece is searched by: its row but the price and date, its order number and notes."""
     keys = ("id", "item", "maker", "franchise", "vendor", "order_ref", "state")
     notes = i["notes"] if isinstance(i["notes"], list) else [i["notes"]]  # the file may hold one
     return " ".join([*(i[k] for k in keys), *map(str, notes)])

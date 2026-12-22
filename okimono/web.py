@@ -217,7 +217,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             items=items,
             total=total,
             note=note,
-            f={"show": show, "franchise": franchise, "vendor": vendor, "q": q},
+            f={"show": show, "franchise": franchise, "vendor": vendor, "q": q.strip()},
             choices=choices,
             empty=db.one("SELECT 1 FROM collection LIMIT 1") is None,
         )

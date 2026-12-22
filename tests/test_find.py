@@ -40,7 +40,7 @@ def test_a_search_with_no_match_names_it_and_ignores_accents(client):
     app, db = client
     collection.replace(db, [{"id": "P9", "item": "Pokémon diorama", "state": "received"}])
     assert "Pokémon diorama" in unescape(app.get("/?q=POKEMON").text)
-    page = unescape(app.get("/?q=nowhere").text)
+    page = unescape(app.get("/?q=+nowhere+").text)
     assert "Nothing matches “nowhere”" in page and 'id="results"' in page
 
 
