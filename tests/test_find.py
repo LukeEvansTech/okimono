@@ -75,3 +75,37 @@ def test_the_lists_that_are_all_on_the_page_carry_their_words(client):
     assert 'data-find="picks rest"' in today and 'data-q="Captain Wren on deck' in today
     db.put(sweep.LAST_MAIL, {})
     assert "data-find" not in app.get("/today").text
+
+
+def test_what_is_put_away_takes_no_place_among_the_newest(client, monkeypatch):
+    app, db = client
+    monkeypatch.setattr(views, "NEW_LIMIT", 1)
+    listing(db, 20, "Example Collectibles", "Older fox", 2, first_seen="2025-01-01 07:00:00")
+    listing(db, 21, "Example Collectibles", "Newer fox", 2, first_seen="2999-01-01 07:00:00")
+    assert "Newer fox" in app.get("/new?q=fox").text
+    db.run("INSERT INTO votes (listing_id, rating, at) VALUES (21, 'bad', '')")
+    page = app.get("/new?q=fox").text
+    assert "Older fox" in page and "Newer fox" not in page
+
+
+@pytest.mark.parametrize("first, shown", [(None, []), ("good", [40])])
+def test_a_statue_is_put_away_by_its_earliest_rating(client, first, shown):
+    app, db = client
+    for n in (40, 41):
+        listing(db, n, "Example Collectibles", f"Heron {n}", 2, first_seen="2025-01-01 07:00:00")
+    db.run("UPDATE listings SET twin_of = 40 WHERE id = 41")
+    for n, rating in ((40, first), (41, "bad")):
+        db.run("INSERT INTO votes (listing_id, rating, at) VALUES (?, ?, '')", n, rating)
+    found = app.get("/api/v1/new/picks", params={"q": "heron"}).json()
+    assert [c["id"] for c in found["items"]] == shown
+
+
+def test_one_note_that_is_not_in_a_list_is_searched_whole(client):
+    app, db = client
+    lone = [("P1", "Fox", 5), ("P2", "Owl", "Chipped base")]
+    collection.replace(
+        db, [{"id": i, "item": n, "state": "received", "notes": note} for i, n, note in lone]
+    )
+    assert app.get("/").status_code == 200
+    found = app.get("/api/v1/collection?q=chipped").json()
+    assert [i["id"] for i in found["items"]] == ["P2"]

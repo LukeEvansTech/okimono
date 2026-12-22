@@ -137,11 +137,21 @@ FOUND = (
 )
 
 
+# Not a statue put away: the rating shown for one is its earliest rated listing's (see votes),
+# whose row SQLite's MIN() picks. Left out before the LIMIT, so what is put away takes no place.
+KEPT = (
+    " AND COALESCE(twin_of, id) NOT IN (SELECT statue FROM (SELECT v.rating, MIN(m.id),"
+    " COALESCE(m.twin_of, m.id) statue FROM votes v JOIN listings m ON m.id = v.listing_id"
+    " WHERE m.judged IS NOT NULL AND m.dropped = 0 AND v.rating != '' GROUP BY statue)"
+    " WHERE rating = 'bad')"
+)
+
+
 def new_cards(db: DB, q: str = "") -> dict[str, list[dict]]:
     """New's cards, one per statue, split into its two parts. A search looks past the newest."""
     if q.strip():
-        return _cards(db, db.all(f"{SHOWN}{FOUND}{NEWEST} LIMIT ?", q, NEW_LIMIT))
-    return _cards(db, db.all(f"{SHOWN}{NEWEST} LIMIT ?", NEW_LIMIT))
+        return _cards(db, db.all(f"{SHOWN}{KEPT}{FOUND}{NEWEST} LIMIT ?", q, NEW_LIMIT))
+    return _cards(db, db.all(f"{SHOWN}{KEPT}{NEWEST} LIMIT ?", NEW_LIMIT))
 
 
 def last_mail_cards(db: DB) -> dict:
