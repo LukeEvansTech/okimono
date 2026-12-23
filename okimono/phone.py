@@ -134,6 +134,7 @@ def mount(  # pylint: disable=too-many-locals
         db=db,
         next_run=lambda: scheduler.next_time(s.schedule, s.common.timezone),
         delivered=delivered,
+        common=s.common,
     )
 
     @app.get("/api/v1/new")
