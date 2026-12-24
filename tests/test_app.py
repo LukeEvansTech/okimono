@@ -638,7 +638,8 @@ def test_a_piece_shows_its_photo_and_keeps_it_when_the_records_are_reloaded(env,
     assert got.headers["cache-control"] == "private, max-age=31536000, immutable"
     again = client.get(f"/img/{name}", headers={"If-None-Match": got.headers["etag"]})
     assert again.status_code == 304 and not again.content
-    # A link replaces the photo once it is fetched; a link that is not https is refused.
+    # A link brings a piece without an upload its photo; a link that is not https is refused.
+    db.run("DELETE FROM piece_photos")
     monkeypatch.setattr("okimono.web.images.download", lambda *a, **k: "fetched.jpg")
     links = json.dumps({"S001": "https://shop.example/a.jpg"})
     client.post("/import", data={"kind": "photos"}, files={"file": ("p.json", links)})
@@ -1693,3 +1694,20 @@ def test_the_photo_saved_is_the_one_without_white_bars(env, monkeypatch):
     name = sweep.photo(db, s, row | {"photo": ""})
     assert name != "f" * 24 + ".jpg"
     assert db.one("SELECT photo FROM listings WHERE key = '1'")["photo"] == name
+
+
+def test_an_uploaded_photo_is_never_replaced_by_an_imported_link(env):
+    _, db, _ = env
+    link, newer = "https://img.example.test/a.jpg", "https://img.example.test/b.jpg"
+    owed = "SELECT id FROM piece_photos WHERE url != '' AND fetched != url"  # what is fetched next
+    collection.set_photo(db, "K1", "mine.jpg")  # a piece that had no link
+    collection.photo_links(db, {"K2": link})
+    db.run("UPDATE piece_photos SET photo = 'shop.jpg', fetched = url WHERE id = 'K2'")
+    collection.set_photo(db, "K2", "mine.jpg")  # over a photo a link brought
+    assert collection.photo_links(db, {"K1": link, "K2": newer}) == 0
+    assert db.all(owed) == []
+    # a photo that came from a link still gives way to a newer link
+    collection.photo_links(db, {"K3": link})
+    db.run("UPDATE piece_photos SET photo = 'shop.jpg', fetched = url WHERE id = 'K3'")
+    assert collection.photo_links(db, {"K3": newer}) == 1
+    assert [r["id"] for r in db.all(owed)] == ["K3"]

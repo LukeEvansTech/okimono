@@ -92,7 +92,8 @@ def replace(db: DB, records: list) -> int:
 
 def photo_links(db: DB, links: dict) -> int:
     """Record where each piece's photo is to be fetched from; returns how many changed. A
-    piece keeps the photo it has until the new link's photo has been fetched."""
+    piece keeps the photo it has until the new link's photo has been fetched, and an uploaded
+    photo (one with no link, see ``set_photo``) for good."""
     if not isinstance(links, dict) or not all(
         isinstance(k, str) and isinstance(v, str) and v.startswith("https://")
         for k, v in links.items()
@@ -100,11 +101,14 @@ def photo_links(db: DB, links: dict) -> int:
         raise ValueError("expected record ids mapped to https links")
     changed = 0
     for k, v in links.items():
-        old = db.one("SELECT url FROM piece_photos WHERE id = ?", k)
+        old = db.one("SELECT url, photo FROM piece_photos WHERE id = ?", k)
+        if old and old["photo"] and not old["url"]:
+            continue
         if old is None or old["url"] != v:
             db.run(
                 "INSERT INTO piece_photos (id, url) VALUES (?, ?)"
-                " ON CONFLICT(id) DO UPDATE SET url = excluded.url",
+                " ON CONFLICT(id) DO UPDATE SET url = excluded.url"
+                " WHERE url != '' OR photo = ''",  # an upload may have landed since the read
                 k,
                 v,
             )
@@ -113,11 +117,11 @@ def photo_links(db: DB, links: dict) -> int:
 
 
 def set_photo(db: DB, piece: str, name: str) -> None:
-    """An uploaded photo. It settles the piece's link too, so a fetch still queued for that
-    link does not replace it."""
+    """An uploaded photo. It drops the piece's link, which marks the photo as his own: no fetch,
+    queued or from a later import, replaces it."""
     db.run(
         "INSERT INTO piece_photos (id, photo) VALUES (?, ?)"
-        " ON CONFLICT(id) DO UPDATE SET photo = excluded.photo, fetched = url",
+        " ON CONFLICT(id) DO UPDATE SET photo = excluded.photo, url = '', fetched = ''",
         piece,
         name,
     )
