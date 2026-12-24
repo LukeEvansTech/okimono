@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from fieldkit import api, runs, scheduler, verdict
 from fieldkit.db import DB
 from fieldkit.llm import LLM
-from pydantic import BaseModel, Field
+from pydantic import Base64Bytes, BaseModel, Field
 
 from . import collection, profile, sweep, views, votes
 from .config import Settings
@@ -46,6 +46,10 @@ class SeenForm(BaseModel):
     ids: list[Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]] = Field(
         max_length=views.NEW_LIMIT
     )
+
+
+class PhotoForm(BaseModel):
+    photo: Base64Bytes
 
 
 def reasons() -> list[dict[str, str]]:
@@ -296,6 +300,35 @@ def mount(  # pylint: disable=too-many-locals
         return window(
             collection.find(db, show, franchise, vendor, q.strip()), page, lambda i: piece(i, tz)
         )
+
+    @app.get("/api/v1/orders")
+    def orders() -> dict[str, Any]:
+        """The web's On order page: every open order, by state."""
+        groups = views.orders(db)
+        total, note = views.paid([i for items in groups.values() for i in items])
+        tz = s.common.timezone
+        return {
+            "count": sum(map(len, groups.values())),
+            "paid": total,
+            "paid_note": note,
+            "groups": [
+                {"word": views.state_word(state), "items": [piece(i, tz) for i in items]}
+                for state, items in groups.items()
+            ],
+        }
+
+    @app.post("/api/v1/collection/{piece_id}/photo")
+    def save_photo(piece_id: str, form: PhotoForm) -> dict[str, Any]:
+        """Add or replace a piece's photo, as the web's own form does."""
+        one_piece(piece_id)
+        if len(form.photo) > collection.PHOTO_UPLOAD:
+            raise api.Problem(413, "That photo is too large.")
+        try:
+            name = sweep.full(form.photo, s.img_dir)
+        except ValueError as e:
+            raise api.Problem(422, "That file is not a photo Okimono can read.") from e
+        collection.set_photo(db, piece_id, name)
+        return one_piece(piece_id)
 
     @app.get("/api/v1/collection/{piece_id}")
     def one_piece(piece_id: str) -> dict[str, Any]:

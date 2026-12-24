@@ -1,0 +1,23 @@
+{
+  "count": 1,
+  "paid": "£145.50",
+  "paid_note": "",
+  "groups": [
+    {
+      "word": "Chase: no dispatch date",
+      "items": [
+        {
+          "id": "P002",
+          "item": "Gull diorama",
+          "line": "Example Works · Sky Pirates",
+          "seller": "Sample Figures",
+          "bought": "Sat 20 Dec 2025",
+          "paid": "£145.50",
+          "state": "Chase: no dispatch date",
+          "tone": "warn",
+          "photo": "/img/s2.jpg"
+        }
+      ]
+    }
+  ]
+}
