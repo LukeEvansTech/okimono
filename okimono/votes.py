@@ -135,7 +135,7 @@ class Group(NamedTuple):
     held: int
     vote: dict | None
     version: int
-    others: list[int]
+    rated: list[dict]  # every shop's own rating, the holder's first
 
     def answer(self) -> dict:
         return {"vote": self.vote, "vote_version": self.version}
@@ -185,7 +185,10 @@ def _group(listing_id: int, rows: list) -> Group:
     first = rated[0]
     rating, reasons = first["rating"], json.loads(first["reasons"])
     vote = {"rating": rating, "reasons": reasons, "word": word(rating, reasons)}
-    return Group(first["id"], vote, version, [r["id"] for r in rated[1:]])
+    kept = [
+        {"id": r["id"], "rating": r["rating"], "reasons": json.loads(r["reasons"])} for r in rated
+    ]
+    return Group(first["id"], vote, version, kept)
 
 
 def _toggle(vote: dict | None, value: str) -> tuple[str, list[str]]:
@@ -199,6 +202,15 @@ def _toggle(vote: dict | None, value: str) -> tuple[str, list[str]]:
     raise ValueError("That is not a rating.")
 
 
+# What a change replaced, kept under the version it left: that names the shops and their
+# revisions, so any later change to one of them ends the Undo.
+_REPLACED = "votes_replaced:"
+
+
+def _same(vote: dict, rating: str, reasons: tuple | list) -> bool:
+    return vote["rating"] == rating and set(vote["reasons"]) == set(reasons)
+
+
 def change(
     db: DB,
     listing_id: int,
@@ -208,7 +220,8 @@ def change(
     *,
     toggle: bool = False,
 ) -> tuple[Group, Group] | None:
-    """Compare, change and settle a statue's votes under one write lock."""
+    """Compare, change and settle a statue's votes under one write lock. Setting back what the
+    last change replaced, with the version it left, is its Undo: every shop's rating returns."""
     with db.tx() as c:
         c.execute("BEGIN IMMEDIATE")
         before = group(c, listing_id)
@@ -218,12 +231,25 @@ def change(
             raise verdict.Stale(before.version)
         if toggle:
             rating, reasons = _toggle(before.vote, rating)
-        _write(c, before.held, rating, reasons)
-        for other in before.others:
-            _write(c, other, "")
+        if before.vote and _same(before.vote, rating, reasons):
+            return before, before
+        last = c.execute("SELECT value FROM kv WHERE key = ?", (_REPLACED + str(before.version),))
+        replaced = json.loads((last.fetchone() or ["[]"])[0])
+        if replaced and _same(replaced[0], rating, reasons):
+            for r in replaced:
+                _write(c, r["id"], r["rating"], r["reasons"])
+        else:
+            _write(c, before.held, rating, reasons)
+            for r in before.rated[1:]:
+                _write(c, r["id"], "")
         after = group(c, listing_id)
         if after is None:
             raise RuntimeError("Listing disappeared during a rating")
+        if len(before.rated) > 1:  # only two shops' ratings are more than an Undo sends back
+            c.execute(
+                "INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)",
+                (_REPLACED + str(after.version), json.dumps(before.rated)),
+            )
         return before, after
 
 
