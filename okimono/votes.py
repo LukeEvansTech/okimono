@@ -245,7 +245,9 @@ def change(
         after = group(c, listing_id)
         if after is None:
             raise RuntimeError("Listing disappeared during a rating")
-        if len(before.rated) > 1:  # only two shops' ratings are more than an Undo sends back
+        # An Undo sends back one rating and the listing it was pressed on: not enough when two
+        # shops had one, or when the rating was another shop's.
+        if before.rated and (len(before.rated) > 1 or before.held != listing_id):
             c.execute(
                 "INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)",
                 (_REPLACED + str(after.version), json.dumps(before.rated)),

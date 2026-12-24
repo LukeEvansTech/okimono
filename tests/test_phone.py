@@ -886,6 +886,21 @@ def test_undo_on_the_phone_puts_back_both_shops_ratings(made, rating):
     assert back.status_code == 200 and votes.of(db, [20, 21]) == before
 
 
+def test_undo_puts_a_cleared_rating_back_on_the_shop_it_was_given_to(made):
+    client, db, _ = made
+    seed(db)
+    listing(db, 20, "Example Collectibles", "Lantern keeper", 3)
+    listing(db, 21, "Sample Figures", "Lantern keeper statue", 3, twin_of=20)
+    votes.put(db, 20, "good")
+    before = votes.of(db, [20, 21])
+    target = "/api/v1/listings/21/vote"
+    version = client.get("/api/v1/listings/21").json()["vote_version"]
+    left = client.put(target, json={"rating": "", "version": version}).json()["vote_version"]
+    assert not votes.of(db, [20, 21])
+    client.put(target, json={"rating": "good", "version": left})
+    assert votes.of(db, [20, 21]) == before
+
+
 def test_a_new_rating_after_a_press_is_not_an_undo(made):
     client, db, _ = made
     seed(db)
