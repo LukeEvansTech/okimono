@@ -227,6 +227,15 @@ def paid(items: list[dict]) -> tuple[str, str]:
     return gbp(sum(i["gbp_paid"] or 0 for i in items)), note
 
 
+def orders(db: DB) -> dict[str, list[dict]]:
+    """What is on order or waiting to be chased, by state."""
+    by_state: dict[str, list[dict]] = {}
+    items = collection.find(db, show="open")
+    for i in sorted(items, key=lambda i: (i["state"], i["vendor"], i["bought"])):
+        by_state.setdefault(i["state"], []).append(i)
+    return by_state
+
+
 def piece_facts(i: dict, tz: str = "UTC") -> list[tuple[str, str, bool]]:
     """A piece's facts after its state: (label, value, whether the value is a number)."""
     cost = gbp(i["gbp_paid"])

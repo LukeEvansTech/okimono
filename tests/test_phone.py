@@ -1,7 +1,9 @@
 """The phone's JSON. ``tests/fixtures/phone/*.json`` are the exact answers to invented data; the
 phone app decodes copies of the same files. Every name, shop and price here is made up."""
 
+import base64
 import datetime as dt
+import io
 import json
 import re
 import sqlite3
@@ -16,6 +18,7 @@ from fieldkit import runs, verdict
 from okimono import collection, config, judge, phone, profile, sweep, views, votes
 from okimono.db import open_db
 from okimono.web import create_app
+from PIL import Image
 
 FIXTURES = Path(__file__).parent / "fixtures" / "phone"
 NEXT = dt.datetime(2026, 1, 3, 7, 0, tzinfo=dt.timezone.utc)
@@ -160,6 +163,7 @@ def seed(db):
         ("/api/v1/collection", "collection.json"),
         ("/api/v1/collection?show=open", "collection-open.json"),
         ("/api/v1/collection/P002", "piece.json"),
+        ("/api/v1/orders", "orders.json"),
         ("/api/v1/likes", "likes.json"),
     ],
 )
@@ -250,6 +254,25 @@ def test_filters_and_paging_follow_the_pages(made, monkeypatch):
     for path in ("/api/v1/collection?page=0", "/api/v1/new/picks?page=x", "/api/v1/runs?page=-1"):
         bad = client.get(path)
         assert bad.status_code == 400 and bad.json()["error"], path
+
+
+def test_a_photo_sent_from_the_phone_becomes_the_pieces(made, monkeypatch):
+    client, db, _ = made
+    seed(db)
+    buf = io.BytesIO()
+    Image.new("RGB", (40, 50), "red").save(buf, "JPEG")
+    sent = {"photo": base64.b64encode(buf.getvalue()).decode()}
+    was = client.get("/api/v1/collection/P003").json()
+    now = client.post("/api/v1/collection/P003/photo", json=sent).json()
+    assert was["photo"] is None and client.get(now["photo"]).status_code == 200
+    assert now == client.get("/api/v1/collection/P003").json() == was | {"photo": now["photo"]}
+    target = "/api/v1/collection/P003/photo"
+    assert client.post("/api/v1/collection/P999/photo", json=sent).status_code == 404
+    assert client.post(target, json={"photo": "bm8="}).status_code == 422  # not a picture
+    assert client.post(target, json={"photo": "!"}).status_code == 422
+    monkeypatch.setattr(collection, "PHOTO_UPLOAD", 10)
+    assert client.post(target, json=sent).status_code == 413
+    assert client.get("/api/v1/collection/P003").json()["photo"] == now["photo"]
 
 
 def test_tones_are_the_shared_words(made):

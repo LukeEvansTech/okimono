@@ -9,6 +9,8 @@ import math
 from fieldkit.db import DB
 from fieldkit.find import matches
 
+# The largest photo of a piece taken from a person, in bytes.
+PHOTO_UPLOAD = 25_000_000
 # The dataset's states, grouped the way the pages show them.
 GROUPS = {
     "open": "On order",

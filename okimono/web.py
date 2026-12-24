@@ -21,7 +21,6 @@ from .db import open_db
 SHELF_FILTERS = ("show", "franchise", "vendor", "q")
 HERE = Path(__file__).parent
 MAX_UPLOAD = 5_000_000
-PHOTO_UPLOAD = 25_000_000
 PHOTOS = threading.Lock()
 STALE = "Not saved: the likes changed since that page was loaded. Here they are as they are now."
 SAVED = "Saved. The next sweep judges new listings against these lists."
@@ -224,10 +223,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
 
     @app.get("/orders", response_class=HTMLResponse)
     def orders(request: Request):
-        items = collection.find(db, show="open")
-        by_state: dict[str, list[dict]] = {}
-        for i in sorted(items, key=lambda i: (i["state"], i["vendor"], i["bought"])):
-            by_state.setdefault(i["state"], []).append(i)
+        by_state = views.orders(db)
+        items = [i for group in by_state.values() for i in group]
         return page(
             request,
             "orders.html",
@@ -431,8 +428,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             if pages.browser_form(request):
                 raise HTTPException(400, "no file")
             raise HTTPException(404)
-        raw = await file.read(PHOTO_UPLOAD + 1)
-        if len(raw) > PHOTO_UPLOAD:
+        raw = await file.read(collection.PHOTO_UPLOAD + 1)
+        if len(raw) > collection.PHOTO_UPLOAD:
             raise HTTPException(413, "file too large")
         try:
             collection.set_photo(db, item_id, sweep.full(raw, s.img_dir))
