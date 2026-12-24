@@ -824,3 +824,52 @@ def test_a_later_twin_vote_survives_stale_undo_and_a_stale_page(made):
     saved = client.put(target, json={"rating": "", "version": stale.json()["current"]})
     assert saved.json()["vote"] is None and not votes.of(db, [1, 2])
     assert saved.json()["vote_version"] == client.get("/api/v1/listings/1").json()["vote_version"]
+
+
+def two_ratings(db):
+    """One statue at two shops, each rated before they were known to be one."""
+    listing(db, 20, "Example Collectibles", "Lantern keeper", 3)
+    listing(db, 21, "Sample Figures", "Lantern keeper statue", 3, twin_of=20)
+    votes.put(db, 20, "good")
+    votes.put(db, 21, "bad", ["price"])
+    return votes.of(db, [20, 21])
+
+
+def test_undo_in_the_mail_puts_back_both_shops_ratings(made):
+    client, db, _ = made
+    seed(db)
+    before = two_ratings(db)
+    s = config.load()
+    good, bad = [url for _, url, _ in verdict.mail(db, s.common, sweep.MAIL_RATE, listing=21)]
+    press = {"sec-fetch-mode": "navigate", "sec-fetch-dest": "document"}
+    for url, after in ((bad, {20: "bad"}), (good, {20: "good", 21: "bad"})):  # good changes nothing
+        done = client.get(url[url.index("/mail/rate") :], headers=press).text
+        assert {k: v["rating"] for k, v in votes.of(db, [20, 21]).items()} == after
+        form = dict(re.findall(r'name="(\w+)" value="([^"]*)"', done)) | {"undo": "1"}
+        assert "Rating put back" in client.post("/mail/rate", data=form).text
+        assert votes.of(db, [20, 21]) == before
+
+
+@pytest.mark.parametrize("rating", ["bad", ""])
+def test_undo_on_the_phone_puts_back_both_shops_ratings(made, rating):
+    client, db, _ = made
+    seed(db)
+    before = two_ratings(db)
+    target = "/api/v1/listings/21/vote"
+    version = client.get("/api/v1/listings/21").json()["vote_version"]
+    left = client.put(target, json={"rating": rating, "version": version}).json()["vote_version"]
+    assert 21 not in votes.of(db, [20, 21])
+    back = client.put(target, json={"rating": "good", "version": left})
+    assert back.status_code == 200 and votes.of(db, [20, 21]) == before
+
+
+def test_a_new_rating_after_a_press_is_not_an_undo(made):
+    client, db, _ = made
+    seed(db)
+    two_ratings(db)
+    target = "/api/v1/listings/20/vote"
+    version = client.get("/api/v1/listings/20").json()["vote_version"]
+    left = client.put(target, json={"rating": "bad", "version": version}).json()["vote_version"]
+    client.put(target, json={"rating": "bad", "reasons": ["style"], "version": left})
+    client.put(target, json={"rating": "good"})
+    assert set(votes.of(db, [20, 21])) == {20}

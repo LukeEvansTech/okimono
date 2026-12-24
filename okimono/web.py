@@ -39,8 +39,8 @@ def mail_rate(db: DB):
     """``act`` and ``undo`` for ``pages.mail_action``: a Good or Bad pressed in the mail, set
     through the write the phone's rating uses. ``act`` also answers what it replaced and the
     version it left, so Undo puts that back, and only while the rating is as the press left it."""
-    # shortcut: Undo puts back the holder's rating and reasons only: not a twin's rating the
-    # press cleared, nor the name it was rated under. Keep the whole row if that ever matters.
+    # shortcut: Undo does not put back the name a listing was rated under. Keep the whole row
+    # if that ever matters.
 
     def settle(fields: dict[str, str], back: bool) -> tuple:
         asked, rating = fields.get("listing", ""), fields.get("rating", "")
