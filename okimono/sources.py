@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import html
 import json
+import logging
 import os
 import re
 import subprocess  # nosec B404
 from dataclasses import dataclass
 from typing import Callable
+from urllib.parse import urlsplit
 
 from fieldkit import collect, net
 
@@ -21,6 +23,7 @@ from fieldkit import collect, net
 UA = "okimono/1 (+https://github.com/LukeEvansTech/okimono)"
 net.set_agent(UA)
 
+log = logging.getLogger(__name__)
 Job = tuple[str, Callable[[], list[collect.Item]]]
 
 
@@ -28,7 +31,7 @@ Job = tuple[str, Callable[[], list[collect.Item]]]
 class Shop:
     name: str
     kind: str  # "woo" or "page"
-    url: str
+    url: str  # a rendered shop's listings are opened on this host only, see ``own_address``
     href_match: str = ""
     img_match: str = ""
     img_sub: tuple[str, str] | None = None
@@ -71,10 +74,43 @@ og:(document.querySelector('meta[property="og:image"]')||{}).content||"",
 text:(document.body.innerText||"").replace(/\\s+/g," ").slice(0,6000)})"""
 
 
+def _origin(url: str) -> tuple[str, str, int] | None:
+    """The scheme, host and port of a link, the host without a leading ``www.``. None for a
+    link that is not http(s), names a user, or has a host with non-ASCII letters: a page gives
+    such a host in its ``xn--`` form, and the conversion differs between standards."""
+    try:
+        p = urlsplit(url)
+        port = p.port
+    except ValueError:
+        return None
+    usual = {"https": 443, "http": 80}.get(p.scheme)
+    if usual is None or not p.hostname or "@" in p.netloc or not p.netloc.isascii():
+        return None
+    host = p.hostname.removesuffix(".").removeprefix("www.")
+    return p.scheme, host, usual if port is None else port
+
+
+def own_address(shop: Shop, url: str) -> bool:
+    """Whether a listing's link is on the shop's own site, as ``SHOPS`` gives it: the same
+    scheme, host and port, with or without ``www.``."""
+    origin = _origin(url)
+    return origin is not None and origin == _origin(shop.url)
+
+
 def _read(shop: Shop) -> list[collect.Item]:
     if shop.kind == "woo":
         return collect.woo(shop.url)
-    return collect.page(shop.url, shop.href_match, shop.img_match, shop.img_sub)
+    items = collect.page(shop.url, shop.href_match, shop.img_match, shop.img_sub)
+    other = [i.url for i in items if not own_address(shop, i.url)]
+    if other:
+        log.warning(
+            "%s: %d of %d listings skipped, not at the shop's own address; the first: %.200r",
+            shop.name,
+            len(other),
+            len(items),
+            other[0],
+        )
+    return [i for i in items if i.url not in other]
 
 
 def jobs() -> list[Job]:
@@ -130,6 +166,8 @@ def detail(source: str, key: str, url: str, image: str = "") -> dict:
     if shop.kind == "woo":
         body = collect.http_get(f"{shop.url}/wp-json/wc/store/v1/products/{int(key)}")
         return woo_detail(json.loads(body))
+    if not own_address(shop, url):  # a stored listing may be older than the check in _read
+        raise collect.CollectError("the listing is not at the shop's own address")
     for attempt in (1, 2):  # a rendered read fails now and then; once more is enough
         r = subprocess.run(  # nosec B603
             [os.environ.get("OBSCURA", "obscura"), "scrape", url, "-e", DETAIL_JS, "-q"]
