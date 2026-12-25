@@ -11,6 +11,37 @@
 # Needs git, gh, docker (buildx), jq and python3.
 set -euo pipefail
 
+# The build of a tag at its commit: status, URL and conclusion, tab-separated, or three empty
+# fields. The conclusion comes last: `read` would close the gap an unfinished run leaves.
+build_run() { # <tag> <commit>
+	gh run list --workflow docker-publish.yml --event push --branch "$1" --commit "$2" \
+		--json headSha,status,url,conclusion \
+		--jq "[.[] | select(.headSha == \"$2\")][0] // {} | [.status, .url, .conclusion] | @tsv"
+}
+
+# The URL of the open pull request from the repository's own branch at a commit, or nothing.
+own_pull_request() { # <branch> <commit>
+	gh pr list --head "$1" --state open --limit 100 --json url,isCrossRepository,headRefOid \
+		--jq "[.[] | select(.isCrossRepository == false and .headRefOid == \"$2\") | .url][0] // empty"
+}
+
+# Print the URL of this release's pull request, opening it if a run before did not.
+release_pull_request() { # <branch> <commit> <title> <body file>
+	local open
+	open="$(own_pull_request "$1" "$2")" || return 1
+	if [[ -n "$open" ]]; then
+		echo "$open"
+	elif ! gh pr create --base main --head "$1" --title "$3" --body-file "$4"; then
+		echo "no pull request from $1 at $2, and none could be opened: run again" >&2
+		return 1
+	fi
+}
+
+# Sourced, as the tests do: only the functions above.
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+	return 0
+fi
+
 version="${1:-}"
 go="${2:-}"
 if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [[ -n "$go" && "$go" != "--yes" ]]; then
@@ -67,9 +98,8 @@ git -C "$root" push --quiet origin "$tag"
 echo "waiting for the image build of $tag"
 deadline=$((SECONDS + 1800))
 while :; do
-	run="$(gh run list --workflow docker-publish.yml --branch "$tag" --limit 1 \
-		--json status,conclusion,url --jq '.[0] // {} | [.status, .conclusion, .url] | @tsv')"
-	IFS=$'\t' read -r status conclusion url <<<"$run"
+	run="$(build_run "$tag" "$commit")"
+	IFS=$'\t' read -r status url conclusion <<<"$run"
 	if [[ "$status" == completed ]]; then
 		if [[ "$conclusion" != success ]]; then
 			echo "the build ended as $conclusion: $url" >&2
@@ -78,7 +108,7 @@ while :; do
 		break
 	fi
 	if ((SECONDS > deadline)); then
-		echo "no finished build after 30 minutes: ${url:-no run found for $tag}" >&2
+		echo "no finished build after 30 minutes: ${url:-no run found for $tag at $commit}" >&2
 		exit 1
 	fi
 	sleep 20
@@ -126,6 +156,7 @@ if ! git -C "$work/cluster" diff --quiet -- "$manifest"; then
 	git -C "$work/cluster" commit --quiet -m "feat($app): $version" -- "$manifest"
 fi
 git -C "$work/cluster" push --quiet origin "HEAD:refs/heads/$branch"
+head="$(git -C "$work/cluster" rev-parse HEAD)"
 
 cat >"$work/body.md" <<BODY
 ## Summary
@@ -153,12 +184,6 @@ Putting the old tag and digest back returns the previous version.
 
 One app.
 BODY
-open="$(cd "$work/cluster" && gh pr list --head "$branch" --state open --json url --jq '.[0].url // empty')"
-if [[ -n "$open" ]]; then
-	echo "$open"
-else
-	(cd "$work/cluster" && gh pr create --base main --head "$branch" \
-		--title "feat($app): $version" --body-file "$work/body.md")
-fi
+(cd "$work/cluster" && release_pull_request "$branch" "$head" "feat($app): $version" "$work/body.md")
 echo "merge that pull request, then check the rollout:"
 echo "  flux reconcile ks $app -n custom --with-source && kubectl -n custom rollout status deploy/$app"
