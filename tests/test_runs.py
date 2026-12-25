@@ -4,7 +4,7 @@ import time
 
 import pytest
 from fastapi.testclient import TestClient
-from fieldkit import runs
+from fieldkit import runs, scheduler
 from okimono import config, sweep
 from okimono.db import open_db
 from okimono.web import create_app
@@ -108,3 +108,48 @@ def test_a_sweep_whose_mail_failed_reads_as_a_failure(made):
     # The same tone as on every other page's status line: the read succeeded, the mail did not.
     assert '<span class="badge bad">Succeeded</span>' in page
     assert '<i class="dot bad">' in page
+
+
+@pytest.fixture
+def restart(tmp_path, monkeypatch):
+    """Start the app as ``serve`` does, on a database holding these cut-off sweeps, oldest
+    first; answers the triggers of the sweeps the start began."""
+    monkeypatch.setenv("OKIMONO_DATA", str(tmp_path))
+    s = config.load()
+    started: list[str] = []
+    monkeypatch.setattr(sweep, "run", fake_run(started))
+    monkeypatch.setattr(scheduler, "start", lambda *_a, **_kw: None)  # only the catch-up runs
+
+    def start(*cut_off):
+        db = open_db(s.common.db_path)
+        for trigger in cut_off:
+            runs.start(db, trigger)
+        db = open_db(s.common.db_path)  # the restart: what was still running is interrupted
+        create_app(s, db, start_scheduler=True)
+        return started
+
+    return start
+
+
+def test_a_start_on_a_fresh_volume_sweeps_at_once(restart):
+    started = restart()
+    _wait(started)
+    assert started == ["start"]
+
+
+def test_a_cut_off_scheduled_sweep_gets_one_catch_up(restart):
+    started = restart("schedule")
+    _wait(started)
+    assert started == ["start"]
+
+
+def test_a_cut_off_catch_up_is_left_to_the_schedule(restart):
+    started = restart("schedule", "start")
+    time.sleep(0.1)
+    assert started == []
+
+
+def test_a_scheduled_sweep_cut_off_after_that_gets_its_own_catch_up(restart):
+    started = restart("start", "schedule")
+    _wait(started)
+    assert started == ["start"]

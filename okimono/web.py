@@ -132,6 +132,12 @@ def piece_path(request: Request) -> str:
     return pages.href(f"/item/{key}", pages.list_filters(request, SHELF_FILTERS))
 
 
+def start_cut_off(db: DB) -> bool:
+    """Whether the latest sweep is one a start-up began and a restart then cut off."""
+    last = db.one("SELECT status, trigger FROM runs ORDER BY id DESC LIMIT 1")
+    return bool(last and last["status"] == "interrupted" and last["trigger"] == "start")
+
+
 def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = False) -> FastAPI:
     db = opened or open_db(s.common.db_path)
     app = FastAPI(
@@ -512,8 +518,10 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         # Photos owed from a load that a restart cut short.
         threading.Thread(target=fetch_photos, daemon=True).start()
         scheduler.start(s.schedule, s.common.timezone, lambda: sweep.run(db, s), "sweep")
-        if scheduler.missed(s.schedule, s.common.timezone, runs.last_started(db)):
+        missed = scheduler.missed(s.schedule, s.common.timezone, runs.last_started(db))
+        if missed and not start_cut_off(db):
             # A fresh volume, or a restart that cost the last scheduled sweep: run it now, not
-            # at the next scheduled time, so one badly timed deploy does not lose a day.
+            # at the next scheduled time, so one badly timed deploy does not lose a day. Once
+            # only: when that sweep is cut off too, the next one is the schedule's.
             threading.Thread(target=sweep.run, args=(db, s, "start"), daemon=True).start()
     return app
