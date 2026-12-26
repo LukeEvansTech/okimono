@@ -1,4 +1,4 @@
-"""The release script's lookups: its own pull request, and the build of the tagged commit."""
+"""The release script: its lookups of a pull request and a build, and the commit it releases."""
 
 import json
 import os
@@ -96,3 +96,158 @@ def test_an_unfinished_build_keeps_its_url(tmp_path):
     listed = [run("own", status="in_progress", conclusion="")]
     done, _ = call(tmp_path, listed, "build_run", "v1.2.3", HEAD)
     assert done.stdout == "in_progress\town\t\n"
+
+
+MANIFEST = "kubernetes/apps/custom/myapp/app/helmrelease.yaml"
+IMAGE = "ghcr.io/someone/myapp"
+VERSION, TAG, RELEASE_BRANCH = "1.2.3", "v1.2.3", "feat/myapp-1.2.3"
+DIGEST = "sha256:" + "c" * 64
+
+# Stands in for gh over a whole run: one canned answer per command, and the body it was given.
+GH_RUN = """#!/usr/bin/env bash
+echo "$*" >>"$GH_ASKED"
+command="$1 $2"
+if [[ "$command" == "pr create" ]]; then
+    while [[ "$1" != "--body-file" ]]; do shift; done
+    cp "$2" "$GH_BODY"
+    echo "new"
+    exit
+fi
+while [[ "$1" != "--jq" ]]; do shift; done
+jq --arg command "$command" '.[$command]' <<<"$GH_ANSWER" | jq -r "$2"
+"""
+DOCKER = f"""#!/usr/bin/env bash
+echo '{{"digest": "{DIGEST}"}}'
+"""
+
+
+class Checkouts:
+    """An app and a cluster repository, each a checkout with a bare origin of its own."""
+
+    def __init__(self, tmp_path):
+        self.path = tmp_path
+        self.asked, self.body = tmp_path / "asked", tmp_path / "body"
+        tools = tmp_path / "bin"
+        tools.mkdir()
+        for name, text in (("gh", GH_RUN), ("docker", DOCKER)):
+            (tools / name).write_text(text, encoding="utf-8")
+            (tools / name).chmod(0o755)
+        self.env = {
+            **{name: value for name, value in os.environ.items() if not name.startswith("GIT_")},
+            "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+            "CLUSTER": str(tmp_path / "cluster"),
+            "GH_ASKED": str(self.asked),
+            "GH_BODY": str(self.body),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
+        for role in ("AUTHOR", "COMMITTER"):
+            self.env[f"GIT_{role}_NAME"] = "Someone"
+            self.env[f"GIT_{role}_EMAIL"] = "someone@example.test"
+        for name in ("app", "cluster"):
+            self.git(".", "init", "--quiet", "--bare", "--initial-branch=main", f"{name}.git")
+            self.git(".", "clone", "--quiet", f"{name}.git", name)
+            self.git(name, "symbolic-ref", "HEAD", "refs/heads/main")
+        self.main = self.commit("app", "first", push=True)
+        manifest = tmp_path / "cluster" / MANIFEST
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(
+            f"          image:\n            repository: {IMAGE}\n            tag: 1.2.2\n",
+            encoding="utf-8",
+        )
+        self.git("cluster", "add", MANIFEST)
+        self.cluster_main = self.commit("cluster", "first", push=True)
+
+    def git(self, folder, *args):
+        done = subprocess.run(
+            ["git", *args],
+            env=self.env,
+            cwd=self.path / folder,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return done.stdout.strip()
+
+    def commit(self, name, subject, push=False):
+        """A new commit on the checkout's branch, pushed to main or only here."""
+        self.git(name, "commit", "--quiet", "--allow-empty", "-m", subject)
+        if push:
+            self.git(name, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+        return self.git(name, "rev-parse", "HEAD")
+
+    def off_main(self, name):
+        """A commit that is only in the checkout, which goes back to main after it."""
+        self.git(name, "switch", "--quiet", "--detach")
+        commit = self.commit(name, "elsewhere")
+        self.git(name, "switch", "--quiet", "main")
+        return commit
+
+    def refs(self, name):
+        """What the origin holds: each ref and its commit."""
+        lines = self.git(".", "ls-remote", f"{name}.git").splitlines()
+        return {ref: commit for commit, ref in (line.split("\t") for line in lines)}
+
+    def release(self, built):
+        """Run the script for real, against these repositories, with a build of one commit."""
+        answer = {
+            "repo view": {"nameWithOwner": "someone/myapp"},
+            "run list": [run("build", built)],
+            "pr list": [],
+        }
+        return subprocess.run(
+            ["bash", str(SCRIPT), VERSION, "--yes"],
+            env={**self.env, "GH_ANSWER": json.dumps(answer)},
+            cwd=self.path / "app",
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+
+
+def test_a_version_tag_on_main_is_released(tmp_path):
+    repos = Checkouts(tmp_path)
+    repos.git("app", "tag", "-a", TAG, "-m", TAG)
+    repos.commit("app", "second", push=True)
+    done = repos.release(built=repos.main)
+    assert done.returncode == 0, done.stderr
+    assert "exists already" in done.stdout
+    assert repos.refs("app")[f"refs/tags/{TAG}^{{}}"] == repos.main
+    pinned = repos.git("cluster.git", "show", f"refs/heads/{RELEASE_BRANCH}:{MANIFEST}")
+    assert f"tag: {VERSION}@{DIGEST}" in pinned
+    assert f"someone/myapp@{repos.main}" in repos.body.read_text(encoding="utf-8")
+
+
+def test_a_version_tag_that_is_not_on_main_stops_it(tmp_path):
+    repos = Checkouts(tmp_path)
+    elsewhere = repos.off_main("app")
+    repos.git("app", "tag", "-a", TAG, elsewhere, "-m", TAG)
+    repos.git("app", "tag", "origin/main", elsewhere)
+    before = repos.refs("app"), repos.refs("cluster")
+    done = repos.release(built=elsewhere)
+    assert done.returncode == 1
+    assert f"{TAG} is at {elsewhere}, which is not on main" in done.stderr
+    assert (repos.refs("app"), repos.refs("cluster")) == before
+    assert "pr create" not in repos.asked.read_text(encoding="utf-8")
+
+
+def test_a_tag_named_like_a_remote_branch_is_not_read_for_it(tmp_path):
+    repos = Checkouts(tmp_path)
+    for name in ("app", "cluster"):
+        repos.git(name, "tag", "origin/main", repos.off_main(name))
+    done = repos.release(built=repos.main)
+    assert done.returncode == 0, done.stderr
+    assert repos.refs("app")[f"refs/tags/{TAG}^{{}}"] == repos.main
+    parent = repos.git("cluster.git", "rev-parse", f"refs/heads/{RELEASE_BRANCH}^")
+    assert parent == repos.cluster_main
+
+
+def test_a_tag_named_like_the_release_branch_is_not_read_for_it(tmp_path):
+    repos = Checkouts(tmp_path)
+    repos.git("cluster", "push", "--quiet", "origin", f"main:refs/heads/{RELEASE_BRANCH}")
+    repos.git("cluster", "tag", f"origin/{RELEASE_BRANCH}", repos.off_main("cluster"))
+    done = repos.release(built=repos.main)
+    assert done.returncode == 0, done.stderr
+    parent = repos.git("cluster.git", "rev-parse", f"refs/heads/{RELEASE_BRANCH}^")
+    assert parent == repos.cluster_main
