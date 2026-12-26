@@ -61,6 +61,14 @@ def test_a_large_picture_is_left_out_before_its_pixels_are_read(tmp_path, monkey
     assert not read and not list(tmp_path.iterdir())
 
 
+def test_a_stored_picture_over_the_limit_keeps_its_name_unread(tmp_path, monkeypatch):
+    read = []
+    monkeypatch.setattr(ImageFile.ImageFile, "load", lambda *_: read.append(1))
+    (tmp_path / "big.jpg").write_bytes(large_png())
+    assert sweep.unbar("big.jpg", tmp_path) == "big.jpg"
+    assert not read and [p.name for p in tmp_path.iterdir()] == ["big.jpg"]
+
+
 def test_a_listing_whose_photo_is_left_out_is_held(env, monkeypatch, left_out):
     s, db, state = env
     fetched = []
