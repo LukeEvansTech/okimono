@@ -22,6 +22,7 @@ SHELF_FILTERS = ("show", "franchise", "vendor", "q")
 HERE = Path(__file__).parent
 MAX_UPLOAD = 5_000_000
 PHOTOS = threading.Lock()
+PHOTO_TRIES = "photo_tries"  # piece id -> the link last tried, and what began that fetch
 STALE = "Not saved: the likes changed since that page was loaded. Here they are as they are now."
 SAVED = "Saved. The next sweep judges new listings against these lists."
 TABS = [
@@ -409,10 +410,20 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
 
     pages.run_now(app, start=start)
 
-    def fetch_photos():
-        """Fetch the photos still owed, one at a time: a load of links returns at once."""
+    def fetch_photos(trigger: str) -> None:
+        """Fetch the photos still owed, one at a time: a load of links returns at once. Each try
+        is recorded before its fetch. A link a start has tried is not tried by the next start:
+        another load of links tries it again."""
         with PHOTOS:
-            for r in db.all("SELECT id, url FROM piece_photos WHERE url != '' AND fetched != url"):
+            owed = db.all("SELECT id, url FROM piece_photos WHERE url != '' AND fetched != url")
+            before = db.get(PHOTO_TRIES, {})
+            tries = {r["id"]: before[r["id"]] for r in owed if r["id"] in before}
+            for r in owed:
+                this = [r["url"], trigger]
+                if trigger == "start" and tries.get(r["id"]) == this:
+                    continue
+                tries[r["id"]] = this
+                db.put(PHOTO_TRIES, tries)
                 name = images.download(r["url"], s.img_dir, referer=r["url"])
                 if name:
                     db.run(
@@ -479,7 +490,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
                 collection.replace(db, data)
             elif kind == "photos":
                 collection.photo_links(db, data)
-                threading.Thread(target=fetch_photos, daemon=True).start()
+                threading.Thread(target=fetch_photos, args=("load",), daemon=True).start()
             elif kind == "profile" and isinstance(data, dict):
                 profile.save(db, data)
             else:
@@ -516,7 +527,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
 
     if start_scheduler:
         # Photos owed from a load that a restart cut short.
-        threading.Thread(target=fetch_photos, daemon=True).start()
+        threading.Thread(target=fetch_photos, args=("start",), daemon=True).start()
         scheduler.start(s.schedule, s.common.timezone, lambda: sweep.run(db, s), "sweep")
         missed = scheduler.missed(s.schedule, s.common.timezone, runs.last_started(db))
         if missed and not start_cut_off(db):

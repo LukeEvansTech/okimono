@@ -1,0 +1,176 @@
+"""Which photos are taken, and how often one is tried. A photo is a JPEG, PNG, WebP, GIF or AVIF
+of up to 40 million pixels; any other is left out. Every name and address here is made up."""
+
+# pylint: disable=redefined-outer-name  # pytest fixtures are injected by name
+import base64
+import io
+import json
+import struct
+import threading
+import zlib
+
+import pytest
+import test_app
+from fastapi.testclient import TestClient
+from fieldkit import collect, images
+from okimono import collection, sweep, web
+from PIL import Image, ImageFile
+
+env = test_app.env  # the shops, the model and the mail stubbed
+page = test_app.page  # one mailed listing whose own page has two photos
+DOWNLOAD = images.download  # the real one: the env fixture stubs it
+LINK = "https://img.example.test/a.jpg"
+
+
+def saved(kind):
+    buf = io.BytesIO()
+    Image.new("RGB", (40, 50), "red").save(buf, kind)
+    return buf.getvalue()
+
+
+def large_png(width=8000, height=5001):
+    """A whole PNG of just over 40 million pixels, written by hand: one bit a pixel, all black,
+    so it is a few kilobytes and is never held as a picture."""
+
+    def chunk(name, data):
+        check = struct.pack(">I", zlib.crc32(name + data))
+        return struct.pack(">I", len(data)) + name + data + check
+
+    rows = zlib.compress(bytes((1 + width // 8) * height))
+    head = struct.pack(">IIBBBBB", width, height, 1, 0, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", rows) + chunk(b"IEND", b"")
+
+
+@pytest.fixture(params=["TIFF", "BMP", "large"])
+def left_out(request):
+    return large_png() if request.param == "large" else saved(request.param)
+
+
+@pytest.mark.parametrize("kind", ["JPEG", "PNG", "WEBP", "GIF"])
+def test_a_photo_of_a_usual_kind_is_kept(tmp_path, kind):
+    assert (tmp_path / sweep.full(saved(kind), tmp_path)).is_file()
+
+
+def test_a_large_picture_is_left_out_before_its_pixels_are_read(tmp_path, monkeypatch):
+    read = []
+    monkeypatch.setattr(ImageFile.ImageFile, "load", lambda *_: read.append(1))
+    raw = large_png()
+    assert len(raw) < 20_000
+    with pytest.raises(ValueError):
+        sweep.full(raw, tmp_path)
+    assert not read and not list(tmp_path.iterdir())
+
+
+def test_a_listing_whose_photo_is_left_out_is_held(env, monkeypatch, left_out):
+    s, db, state = env
+    fetched = []
+
+    def fetch(url, *_):
+        fetched.append(url)
+        return left_out if url.endswith("3.jpg") else saved("PNG")
+
+    monkeypatch.setattr(images, "fetch", fetch)
+    monkeypatch.setattr(images, "download", DOWNLOAD)
+    sweep.run(db, s)
+    shop = "https://shop.example"
+    new = [collect.Item(k, f"Item {k}", f"{shop}/{k}", "", f"{shop}/{k}.jpg") for k in "34"]
+    state["shop"] = ["1", "2", *new]
+    run = sweep.run(db, s)
+    assert db.one("SELECT status FROM runs WHERE id = ?", run)["status"] == "success"
+    assert state["asked"] == ["Item 4"]  # not judged on its title
+    assert test_app.subjects(state) == ["Okimono: 1 for you, 0 other new"]
+    row = db.one("SELECT id, photo, judged FROM listings WHERE key = '3'")
+    assert row["photo"] == "" and row["judged"] is None
+    client = TestClient(web.create_app(s, db))
+    assert client.get(f"/listing/{row['id']}").status_code == 404
+    assert "Item 3" not in client.get("/new").text
+    sweep.run(db, s)  # asked for once in each sweep, the kept one never again
+    assert sorted(fetched) == [f"{shop}/{k}.jpg" for k in "334"]
+
+
+def test_a_gallery_photo_that_is_left_out_is_tried_a_few_times(page, monkeypatch, left_out):
+    s, db, _, reads, listing = page
+    monkeypatch.setattr(
+        images, "fetch", lambda url, *_: left_out if url.endswith("b.png") else saved("PNG")
+    )
+    model = test_app.FakeModel([{"drop": False}])
+    for _ in range(sweep.MAX_DETAIL_TRIES + 2):
+        shown = sweep.fill_detail(db, s, model, listing())
+        assert len(shown["photos"]) == 1
+    assert len(reads) == sweep.MAX_DETAIL_TRIES
+
+
+def test_an_upload_that_is_left_out_is_refused(env, left_out):
+    s, db, _ = env
+    collection.replace(db, [{"id": "S001", "item": "Turtle statue", "state": "received"}])
+    client = TestClient(web.create_app(s, db))
+    sent = client.post("/item/S001/photo", files={"file": ("a.png", left_out)})
+    assert sent.status_code == 400
+    body = {"photo": base64.b64encode(left_out).decode()}
+    assert client.post("/api/v1/collection/S001/photo", json=body).status_code == 422
+    assert collection.find(db)[0]["photo"] == ""
+
+
+@pytest.fixture
+def linked(env, monkeypatch):
+    """A piece whose photo comes from a link. ``start`` and ``load`` fetch as the app does and
+    answer the links tried; ``serve`` maps a link to its bytes, and any other link fails."""
+    s, db, _ = env
+    collection.replace(
+        db, [{"id": k, "item": f"Statue {k}", "state": "received"} for k in ("S001", "S002")]
+    )
+    tried, serve = [], {}
+
+    def fetch(url, *_):
+        noted = [link for link, _ in db.get(web.PHOTO_TRIES, {}).values()]
+        assert url in noted  # written down before the fetch
+        tried.append(url)
+        if url not in serve:
+            raise TimeoutError
+        return serve[url]
+
+    monkeypatch.setattr(images, "fetch", fetch)
+    monkeypatch.setattr(images, "download", DOWNLOAD)
+    monkeypatch.setattr(web.scheduler, "start", lambda *_a, **_k: None)
+    monkeypatch.setattr(web.scheduler, "missed", lambda *_a: False)
+
+    def done():
+        for thread in threading.enumerate():
+            if "fetch_photos" in thread.name:
+                thread.join(10)
+        out = tried[:]
+        tried.clear()
+        return out
+
+    def start():
+        web.create_app(s, db, start_scheduler=True)
+        return done()
+
+    def load(links):
+        client = TestClient(web.create_app(s, db))
+        sent = {"file": ("photos.json", json.dumps(links))}
+        client.post("/import", data={"kind": "photos"}, files=sent)
+        return done()
+
+    return db, start, load, serve
+
+
+def test_a_link_that_fails_is_tried_by_one_start_and_then_by_a_load_only(linked):
+    db, start, load, serve = linked
+    assert load({"S001": LINK}) == [LINK]
+    assert [start(), start(), start()] == [[LINK], [], []]
+    newer = "https://img.example.test/b.jpg"
+    collection.photo_links(db, {"S002": newer})  # one the last start did not have
+    assert [start(), start()] == [[newer], []]
+    serve[LINK] = serve[newer] = saved("PNG")
+    assert load({"S001": LINK}) == [LINK, newer]
+    assert all(i["photo"] for i in collection.find(db))
+    assert start() == []
+
+
+def test_a_linked_photo_that_is_left_out_leaves_the_piece_without_one(linked, left_out):
+    db, start, load, serve = linked
+    serve[LINK] = left_out
+    assert load({"S001": LINK}) == [LINK]
+    assert [start(), start()] == [[LINK], []]
+    assert {i["photo"] for i in collection.find(db)} == {""}
