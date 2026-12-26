@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from ipaddress import ip_address
 from pathlib import Path
 
 from fieldkit.config import Common, env_int, env_str
@@ -20,10 +21,23 @@ class Settings:
     # Names the pages answer to besides the public URL's, comma-separated. With neither set,
     # any Host is answered.
     allowed_hosts: str
+    # The address `serve` listens on. The Dockerfile sets it, so the container is reachable.
+    bind_address: str
 
     @property
     def img_dir(self) -> Path:
         return self.common.data_dir / "img"
+
+
+def _bind_address() -> str:
+    """`OKIMONO_BIND`, by default this machine only. A value that is not an IP address
+    stops the app at start-up."""
+    raw = env_str("OKIMONO_BIND", "127.0.0.1")
+    try:
+        ip_address(raw)
+    except ValueError:
+        raise ValueError(f"OKIMONO_BIND is not an IP address: {raw}") from None
+    return raw
 
 
 def load() -> Settings:
@@ -33,6 +47,7 @@ def load() -> Settings:
         judge_cap=env_int("OKIMONO_JUDGE_CAP", 80),
         twin_cap=env_int("OKIMONO_TWIN_CAP", 40),
         allowed_hosts=env_str("OKIMONO_ALLOWED_HOSTS"),
+        bind_address=_bind_address(),
     )
     s.img_dir.mkdir(parents=True, exist_ok=True)
     return s
