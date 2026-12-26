@@ -452,6 +452,19 @@ def test_restoration_outlasts_an_inflight_gallery_read(page, monkeypatch, clear)
     assert len(reads) == 2
 
 
+def test_a_stored_listing_that_is_elsewhere_stays_as_it_was(env, monkeypatch):
+    s, db, _ = env
+    sweep.run(db, s)
+    opened = []
+    monkeypatch.setattr(sources.subprocess, "run", lambda cmd, **_: opened.append(cmd))
+    db.run("UPDATE listings SET source = 'Tsume', url = 'https://other.test/a' WHERE key = '1'")
+    before = dict(db.one("SELECT * FROM listings WHERE key = '1'"))
+    model = FakeModel([])
+    sweep.fill_detail(db, s, model, before)
+    assert not opened and not model.calls
+    assert dict(db.one("SELECT * FROM listings WHERE key = '1'")) == before
+
+
 def test_late_gallery_cannot_replace_the_new_verdict_detail(page):
     s, db, _, _, listing = page
     before = listing()
