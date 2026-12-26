@@ -93,9 +93,13 @@ def unbar(name: str, img_dir: Path) -> str:
     """The stored photo's name, or that of a new copy without the solid white bars some shops
     pad a portrait or landscape picture with. Side bars are cut; top and bottom bars are cut
     too, unless the rest is wider than tall: the phone crops to 4:5, so they are painted black.
-    The copy keeps the size of the original. Any file that cannot be read keeps its name."""
+    The copy keeps the size of the original. Any file that cannot be read, or that has more
+    pixels than fieldkit decodes, keeps its name."""
     try:
-        img = Image.open(img_dir / name).convert("RGB")
+        seen_as = Image.open(img_dir / name)
+        if seen_as.size[0] * seen_as.size[1] > images.MAX_PIXELS:  # size read, pixels not
+            return name
+        img = seen_as.convert("RGB")
         w, h = img.size
         r, g, b = img.split()
         white = ImageChops.darker(ImageChops.darker(r, g), b).point(
