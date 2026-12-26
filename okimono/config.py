@@ -30,13 +30,13 @@ class Settings:
 
 
 def _bind_address() -> str:
-    """`OKIMONO_BIND_ADDRESS`, by default this machine only. A value that is not an IP address
+    """`OKIMONO_BIND`, by default this machine only. A value that is not an IP address
     stops the app at start-up."""
-    raw = env_str("OKIMONO_BIND_ADDRESS", "127.0.0.1")
+    raw = env_str("OKIMONO_BIND", "127.0.0.1")
     try:
         ip_address(raw)
     except ValueError:
-        raise ValueError(f"OKIMONO_BIND_ADDRESS is not an IP address: {raw}") from None
+        raise ValueError(f"OKIMONO_BIND is not an IP address: {raw}") from None
     return raw
 
 

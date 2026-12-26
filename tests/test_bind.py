@@ -25,26 +25,26 @@ def serve(tmp_path, monkeypatch):
 def test_serve_listens_on_loopback_unless_told_otherwise(serve, monkeypatch):
     start, _ = serve
     assert start() == "127.0.0.1"
-    monkeypatch.setenv("OKIMONO_BIND_ADDRESS", "")
+    monkeypatch.setenv("OKIMONO_BIND", "")
     assert start() == "127.0.0.1"
 
 
 @pytest.mark.parametrize("address", ["192.0.2.10", "::1"])
 def test_serve_listens_on_the_address_it_is_given(serve, monkeypatch, address):
     start, _ = serve
-    monkeypatch.setenv("OKIMONO_BIND_ADDRESS", address)
+    monkeypatch.setenv("OKIMONO_BIND", address)
     assert start() == address
 
 
 @pytest.mark.parametrize("value", ["localhost", "192.0.2.10:8080", "192.0.2.0/24"])
 def test_a_value_that_is_not_an_ip_address_stops_the_start(serve, monkeypatch, value):
     start, seen = serve
-    monkeypatch.setenv("OKIMONO_BIND_ADDRESS", value)
-    with pytest.raises(ValueError, match="OKIMONO_BIND_ADDRESS is not an IP address"):
+    monkeypatch.setenv("OKIMONO_BIND", value)
+    with pytest.raises(ValueError, match="OKIMONO_BIND is not an IP address"):
         start()
     assert not seen
 
 
 def test_the_image_listens_on_every_interface():
     dockerfile = Path(__file__).resolve().parents[1] / "Dockerfile"
-    assert "OKIMONO_BIND_ADDRESS=0.0.0.0" in dockerfile.read_text(encoding="utf-8")
+    assert "OKIMONO_BIND=0.0.0.0" in dockerfile.read_text(encoding="utf-8")
