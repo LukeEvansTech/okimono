@@ -4,7 +4,8 @@ showing.
 The order matters. A listing is marked seen only after the mail that carried it went, so a
 failed send leaves it new for the next sweep. A shop read for the first time is recorded at
 once and announces nothing. A listing the model did not answer for is neither mailed nor
-marked seen: it is asked about again next time.
+marked seen: it is asked about again next time. Nor is one the keyword pass cannot read. A shop
+whose listings cannot be stored is recorded as failed, and the others go on.
 """
 
 from __future__ import annotations
@@ -329,25 +330,41 @@ def fill_detail(db: DB, s: Settings, model: LLM, listing: dict) -> dict:
     return _stored_detail(db, listing["id"])
 
 
+def keywords(i: collect.Item, prof: dict) -> int | None:
+    """The listing's score by the keywords and the likes, below 0 to hide it; None when they
+    cannot be read on it, and it is then held for the next sweep."""
+    try:
+        return profile.score(i.name, i.tags, i.url, prof)[0]
+    except Exception as e:  # pylint: disable=broad-exception-caught
+        log.warning("held a listing from %s: %s", i.source, type(e).__name__)
+        return None
+
+
 def judge_new(db: DB, s: Settings, model: LLM, prof: dict, new: list[collect.Item]) -> dict:
     """Sort this sweep's new listings. Returns the listing rows under ``picks`` and ``rest``,
-    and under ``over`` and ``unanswered`` the (shop, key) pairs to leave unseen: over a cap, or
-    not answered by the model. ``one_per_statue`` then reduces the picks."""
+    and under ``over``, ``unanswered`` and ``unchecked`` the (shop, key) pairs to leave unseen:
+    over a cap, not answered by the model, or not read by the keyword pass. ``one_per_statue``
+    then reduces the picks."""
     out: dict = {
         "picks": [],
         "rest": [],
         "hidden": 0,
         "unanswered": [],
+        "unchecked": [],
         "over": [],
     }
     out.update(answered=0, asked=0)
     # What matches his likes is asked about first, so the cap holds over the rest instead.
-    for i in sorted(new, key=lambda i: -profile.score(i.name, i.tags, i.url, prof)[0]):
+    scored = [(keywords(i, prof), i) for i in new]
+    for score, i in sorted(scored, key=lambda x: -(x[0] or 0)):
         r = row(db, i)
         if r["dropped"]:  # held over from an earlier sweep and dropped since, by its own page
             out["hidden"] += 1
             continue
-        if profile.score(i.name, i.tags, i.url, prof)[0] < 0:
+        if score is None:
+            out["unchecked"].append((i.source, i.key))
+            continue
+        if score < 0:
             record(db, r["id"], i, (True, 0, "hidden by a keyword"))
             out["hidden"] += 1
             continue
@@ -426,8 +443,8 @@ def recheck(
 ) -> tuple[int, int]:
     """Judge again the listings whose title or tags changed since their verdict (``store``
     has already hidden them). A listing already dropped stays dropped. Returns how many the
-    model answered for and how many it did not; one with no answer stays hidden and is asked
-    about again next sweep."""
+    model answered for and how many it did not; one with no answer, or that the keyword pass
+    cannot read, stays hidden and is asked about again next sweep."""
     answered = unanswered = 0
     for i in known:
         r = row(db, i)
@@ -435,7 +452,10 @@ def recheck(
             continue
         if r["judged"] and r["judged_as"] == sig(i):
             continue
-        if profile.score(i.name, i.tags, i.url, prof)[0] < 0:
+        score = keywords(i, prof)
+        if score is None:
+            continue
+        if score < 0:
             record(db, r["id"], i, (True, 0, "hidden by a keyword"))
             continue
         if budget <= 0:
@@ -450,11 +470,12 @@ def recheck(
     return answered, unanswered
 
 
-def held_notes(db: DB, sorted_: dict) -> list[str]:
-    """What the last sweep left for the next one, for the Runs page; a mail does not say it."""
+def held_notes(db: DB, sorted_: dict, dropped: dict[str, int]) -> list[str]:
+    """What the last sweep left for the next one, and how many malformed listings each shop's
+    read left out (``dropped``), for the Runs page; a mail does not say it."""
     left = {
         why: sum(len(seen.fresh(db, source, [key])) for source, key in sorted_[why])
-        for why in ("unanswered", "over")
+        for why in ("unanswered", "unchecked", "over")
     }
     out = []
     if left["unanswered"]:
@@ -462,9 +483,14 @@ def held_notes(db: DB, sorted_: dict) -> list[str]:
             f"The model did not answer for {left['unanswered']} new listing(s);"
             " they will be tried again on the next sweep."
         )
+    if left["unchecked"]:
+        out.append(
+            f"The keywords could not be checked on {left['unchecked']} new listing(s);"
+            " they will be tried again on the next sweep."
+        )
     if left["over"]:
         out.append(f"{left['over']} more new listing(s) are held over to the next sweep.")
-    return out
+    return out + [f"{name}: {n} listing(s) dropped: malformed." for name, n in dropped.items()]
 
 
 # Where a Good or Bad pressed in a mail sent before 2026-12-15 is recorded. No new mail links
@@ -805,7 +831,8 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
     """The steps, in this order; each needs what the one before it settled:
 
     1. read every shop (a failed read is skipped, not taken as empty);
-    2. store what was read; work out which listings are new;
+    2. store what was read; work out which listings are new (a shop this fails for is recorded
+       as failed and skipped);
     3. fetch the photos and fingerprint them (while judging, and a few old ones per sweep);
     4. judge the new listings;
     5. recheck the renamed ones, whose verdicts storing the rename cleared;
@@ -821,24 +848,34 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
         new: list[collect.Item] = []
         known: list[collect.Item] = []
         read: dict[str, list[str]] = {}  # the keys each shop showed this sweep
+        dropped: dict[str, int] = {}  # how many malformed listings each shop's read left out
         for got in collect.run(sources.jobs()):
+            if got.dropped:
+                dropped[got.name] = got.dropped
             if got.items is None:  # a failed read is not an empty one
                 runs.source(db, run_id, got.name, error=got.error, seconds=got.seconds)
                 continue
             # A feed read in pages can show one product twice when another is added between.
             got.items = list({i.key: i for i in got.items}.values())
+            keys = [i.key for i in got.items]
+            waiting: list[collect.Item] = []  # no longer shown, and still owed a verdict or mail
+            renamed: list[collect.Item] = []  # no longer shown, and to be judged again
+            try:
+                store(db, got.items)
+                fresh = set(seen.fresh(db, got.name, keys))
+                if not sample:
+                    renamed = unjudged(db, got.name, set(keys))
+                    if seen.baselined(db, got.name):
+                        waiting = pending(db, got.name, set(keys))
+            except Exception as e:  # pylint: disable=broad-exception-caught
+                log.warning("source %s failed: %s", got.name, type(e).__name__)
+                runs.source(db, run_id, got.name, error=type(e).__name__, seconds=got.seconds)
+                continue
             runs.source(db, run_id, got.name, count=len(got.items), seconds=got.seconds)
-            store(db, got.items)
-            fresh = set(seen.fresh(db, got.name, [i.key for i in got.items]))
             new += got.items[:sample] if sample else [i for i in got.items if i.key in fresh]
-            known += [i for i in got.items if i.key not in fresh]
-            read[got.name] = [i.key for i in got.items]
-            if not sample:
-                known += unjudged(db, got.name, set(read[got.name]))
-            if not sample and seen.baselined(db, got.name):
-                owed = pending(db, got.name, set(read[got.name]))
-                new += owed
-                read[got.name] += [i.key for i in owed]
+            new += waiting
+            known += [i for i in got.items if i.key not in fresh] + renamed
+            read[got.name] = keys + [i.key for i in waiting]
         prof = profile.load(db) | {"ratings": votes.for_prompt(db)}
         sorted_ = judge_new(db, s, model, prof, new)
         again = (0, 0)
@@ -853,7 +890,7 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
             # With no shop read there is no saying that nothing is new; that has its own alert.
             result = heartbeat(db, s) if notify_on and read else "nothing new"
         held: dict[str, set[str]] = {}
-        for source, key in sorted_["unanswered"] + sorted_["over"]:
+        for source, key in sorted_["unanswered"] + sorted_["unchecked"] + sorted_["over"]:
             held.setdefault(source, set()).add(key)
         for name, keys in read.items():
             if sample:
@@ -867,7 +904,7 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
                 # What was mailed, hidden or already known is done with; what is held is not.
                 seen.commit(db, name, [k for k in keys if k not in held.get(name, set())])
         if not sample:
-            db.put(HELD, held_notes(db, sorted_))
+            db.put(HELD, held_notes(db, sorted_, dropped))
         log.info("sweep %s: %s, model calls %s", run_id, result, model.usage.calls)
         # A sweep that read no shop says so, once until one works; a quiet run says nothing.
         runs.finish(db, run_id, alerts=result, common=s.common if notify_on else None, noun="sweep")
