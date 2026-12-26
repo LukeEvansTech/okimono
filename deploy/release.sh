@@ -57,15 +57,16 @@ image="ghcr.io/$(printf '%s' "$slug" | tr '[:upper:]' '[:lower:]')"
 tag="v$version"
 manifest="kubernetes/apps/custom/$app/app/helmrelease.yaml"
 
-git -C "$root" fetch --quiet --tags origin main
-commit="$(git -C "$root" rev-parse origin/main)"
-git -C "$cluster" fetch --quiet origin main
-if ! git -C "$cluster" cat-file -e "origin/main:$manifest" 2>/dev/null; then
+# Remote branches are read by their full ref names, here and below.
+git -C "$root" fetch --quiet --tags origin refs/heads/main
+commit="$(git -C "$root" rev-parse refs/remotes/origin/main)"
+git -C "$cluster" fetch --quiet origin refs/heads/main
+if ! git -C "$cluster" cat-file -e "refs/remotes/origin/main:$manifest" 2>/dev/null; then
 	echo "no $manifest in $cluster: is CLUSTER right, and is the app deployed yet?" >&2
 	exit 1
 fi
 # The tag under this app's own image: a manifest can hold other containers' tags too.
-now="$(git -C "$cluster" show "origin/main:$manifest" | awk -v image="$image" '
+now="$(git -C "$cluster" show "refs/remotes/origin/main:$manifest" | awk -v image="$image" '
 	$1 == "repository:" && tolower($2) == image { mine = 1; next }
 	mine && $1 == "tag:" { print $2; exit }')"
 if [[ -z "$now" ]]; then
@@ -74,7 +75,11 @@ if [[ -z "$now" ]]; then
 fi
 
 if git -C "$root" rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
-	commit="$(git -C "$root" rev-list -n1 "$tag")"
+	commit="$(git -C "$root" rev-list -n1 "refs/tags/$tag")"
+	if ! git -C "$root" merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+		echo "$tag is at $commit, which is not on main: nothing done" >&2
+		exit 1
+	fi
 	tagged=yes
 else
 	tagged=no
@@ -133,10 +138,10 @@ cleanup() {
 }
 trap cleanup EXIT
 # A run that pushed the branch and then failed left it there: carry on from it.
-base=origin/main
-if git -C "$cluster" ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+base=refs/remotes/origin/main
+if git -C "$cluster" ls-remote --exit-code --heads origin "refs/heads/$branch" >/dev/null 2>&1; then
 	git -C "$cluster" fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch"
-	base="origin/$branch"
+	base="refs/remotes/origin/$branch"
 fi
 # Detached: a local branch of that name, and any work on it, is left as it is.
 git -C "$cluster" worktree add --quiet --detach "$work/cluster" "$base"
@@ -161,7 +166,7 @@ head="$(git -C "$work/cluster" rev-parse HEAD)"
 cat >"$work/body.md" <<BODY
 ## Summary
 
-Moves \`$app\` to \`$version\`.
+Moves \`$app\` to \`$version\`, built from $slug@$commit.
 
 \`\`\`diff
  $manifest
