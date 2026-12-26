@@ -189,13 +189,13 @@ spec:
               capabilities:
                 drop:
                   - ALL
-            # Raise the limit to 2Gi for an app that runs a browser inside the pod.
+            # 2Gi for an app that runs a browser inside the pod, as this one does; 512Mi otherwise.
             resources:
               requests:
                 cpu: 20m
                 memory: 128Mi
               limits:
-                memory: 512Mi
+                memory: 2Gi
     defaultPodOptions:
       automountServiceAccountToken: false
       securityContext:
