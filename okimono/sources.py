@@ -104,11 +104,10 @@ def _read(shop: Shop) -> list[collect.Item]:
     other = [i.url for i in items if not own_address(shop, i.url)]
     if other:
         log.warning(
-            "%s: %d of %d listings skipped, not at the shop's own address; the first: %.200r",
+            "%s: %d of %d listings skipped, not at the shop's own address",
             shop.name,
             len(other),
             len(items),
-            other[0],
         )
     return [i for i in items if i.url not in other]
 

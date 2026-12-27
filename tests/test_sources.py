@@ -86,7 +86,7 @@ def test_http_and_a_port_count_only_when_the_shop_is_defined_with_them():
 def test_a_sweep_leaves_out_a_listing_that_is_elsewhere(monkeypatch, caplog):
     items = [
         collect.Item("1", "Turtle", "https://www.shop.example/a"),
-        collect.Item("2", "Dragon", "https://other.test/b"),
+        collect.Item("2", "Dragon", "https://user@other.test/omitted?query=value"),
         collect.Item("3", "Turtle 2", "https://www.shop.example/c"),
     ]
     monkeypatch.setattr(sources, "SHOPS", [SHOP])
@@ -96,7 +96,8 @@ def test_a_sweep_leaves_out_a_listing_that_is_elsewhere(monkeypatch, caplog):
     assert got.error is None
     assert [i.key for i in got.items or []] == ["1", "3"]
     assert len(caplog.records) == 1
-    assert caplog.text.count("https://other.test/b") == 1
+    assert "1 of 3 listings skipped" in caplog.text
+    assert all(part not in caplog.text for part in ("user@", "other.test", "omitted", "query"))
 
 
 @pytest.fixture
