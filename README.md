@@ -55,9 +55,11 @@ The "New for you" alert also goes to the phone app through Apple's push service 
 listing.
 
 `serve` listens on `127.0.0.1`, so it answers on this machine only. `OKIMONO_BIND` sets
-another IP address, and the container image sets it to `0.0.0.0`. A bind to any address other
-than loopback is meant for use behind a gateway that signs users in. The port is `PORT`, by
+another IP address, and the container image sets it to `0.0.0.0`. The port is `PORT`, by
 default 8080.
+
+Okimono has no login. When listening beyond loopback, require a gateway that signs users in
+and block direct access to the app port. This also applies when publishing the container port.
 
 After `uv pip compile requirements.in -o requirements.txt`, put the fieldkit tag back in
 `requirements.txt`: the compiler writes the commit, and a commit is never offered an update.

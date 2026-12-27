@@ -101,16 +101,20 @@ def _read(shop: Shop) -> list[collect.Item]:
     if shop.kind == "woo":
         return collect.woo(shop.url)
     items = collect.page(shop.url, shop.href_match, shop.img_match, shop.img_sub)
-    other = [i.url for i in items if not own_address(shop, i.url)]
+    kept, other = [], []
+    for i in items:
+        if own_address(shop, i.url):
+            kept.append(i)
+        else:
+            other.append(i.url)
     if other:
         log.warning(
-            "%s: %d of %d listings skipped, not at the shop's own address; the first: %.200r",
+            "%s: %d of %d listings skipped, not at the shop's own address",
             shop.name,
             len(other),
             len(items),
-            other[0],
         )
-    return [i for i in items if i.url not in other]
+    return kept
 
 
 def jobs() -> list[Job]:

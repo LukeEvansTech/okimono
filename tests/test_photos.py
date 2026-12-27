@@ -130,8 +130,8 @@ def linked(env, monkeypatch):
     tried, serve = [], {}
 
     def fetch(url, *_):
-        noted = [link for link, _ in db.get(web.PHOTO_TRIES, {}).values()]
-        assert url in noted  # written down before the fetch
+        assert db.one("SELECT 1 FROM piece_photos WHERE url = ? AND attempt != ''", url)
+        assert db.get("photo_tries", None) is None
         tried.append(url)
         if url not in serve:
             raise TimeoutError
@@ -182,3 +182,29 @@ def test_a_linked_photo_that_is_left_out_leaves_the_piece_without_one(linked, le
     assert load({"S001": LINK}) == [LINK]
     assert [start(), start()] == [[LINK], []]
     assert {i["photo"] for i in collection.find(db)} == {""}
+
+
+def test_photo_attempts_follow_the_current_link_only(linked):
+    db, start, load, serve = linked
+    assert load({"S001": LINK}) == [LINK]
+    assert start() == [LINK]
+    newer = LINK + "?new"
+    collection.photo_links(db, {"S001": newer})
+    serve[newer] = saved("PNG")
+    assert start() == [newer]
+    assert db.one("SELECT attempt FROM piece_photos WHERE id = 'S001'")["attempt"] == ""
+    db.run("UPDATE piece_photos SET attempt = 'start' WHERE id = 'S001'")
+    collection.set_photo(db, "S001", "mine.jpg")
+    assert db.one("SELECT attempt FROM piece_photos WHERE id = 'S001'")["attempt"] == ""
+    assert start() == []
+
+
+def test_an_earlier_start_is_still_counted_after_upgrade(linked):
+    db, start, _, _ = linked
+    collection.photo_links(db, {"S001": LINK, "S002": LINK + "?new"})
+    db.run("ALTER TABLE piece_photos DROP COLUMN attempt")
+    db.put("photo_tries", {"S001": [LINK, "start"], "S002": [LINK, "start"]})
+    web.open_db(db.path)
+    assert db.get("photo_tries", None) is None
+    assert start() == [LINK + "?new"]
+    assert start() == []

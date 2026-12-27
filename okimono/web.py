@@ -22,7 +22,6 @@ SHELF_FILTERS = ("show", "franchise", "vendor", "q")
 HERE = Path(__file__).parent
 MAX_UPLOAD = 5_000_000
 PHOTOS = threading.Lock()
-PHOTO_TRIES = "photo_tries"  # piece id -> the link last tried, and what began that fetch
 STALE = "Not saved: the likes changed since that page was loaded. Here they are as they are now."
 SAVED = "Saved. The next sweep judges new listings against these lists."
 TABS = [
@@ -415,19 +414,24 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         is recorded before its fetch. A link a start has tried is not tried by the next start:
         another load of links tries it again."""
         with PHOTOS:
-            owed = db.all("SELECT id, url FROM piece_photos WHERE url != '' AND fetched != url")
-            before = db.get(PHOTO_TRIES, {})
-            tries = {r["id"]: before[r["id"]] for r in owed if r["id"] in before}
+            owed = db.all(
+                "SELECT id, url FROM piece_photos WHERE url != '' AND fetched != url"
+                " AND (? != 'start' OR attempt != 'start')",
+                trigger,
+            )
             for r in owed:
-                this = [r["url"], trigger]
-                if trigger == "start" and tries.get(r["id"]) == this:
-                    continue
-                tries[r["id"]] = this
-                db.put(PHOTO_TRIES, tries)
+                with db.tx() as c:
+                    tried = c.execute(
+                        "UPDATE piece_photos SET attempt = ? WHERE id = ? AND url = ?"
+                        " AND fetched != url AND (? != 'start' OR attempt != 'start')",
+                        (trigger, r["id"], r["url"], trigger),
+                    )
+                    if not tried.rowcount:
+                        continue
                 name = images.download(r["url"], s.img_dir, referer=r["url"])
                 if name:
                     db.run(
-                        "UPDATE piece_photos SET photo = ?, fetched = url"
+                        "UPDATE piece_photos SET photo = ?, fetched = url, attempt = ''"
                         " WHERE id = ? AND url = ? AND fetched != url",
                         name,
                         r["id"],
