@@ -3,6 +3,7 @@ from fieldkit."""
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -121,6 +122,15 @@ def migrate(c: sqlite3.Connection) -> None:
         " AND NOT EXISTS (SELECT 1 FROM twin_links t WHERE t.a = listings.id"
         " OR t.b = listings.id)"
     )
+    if add_column(c, "piece_photos", "attempt", "TEXT NOT NULL DEFAULT ''"):
+        # Carry over pending downloads, including a start interrupted during a fetch.
+        old = c.execute("SELECT value FROM kv WHERE key = 'photo_tries'").fetchone()
+        if old:
+            c.executemany(
+                "UPDATE piece_photos SET attempt = ? WHERE id = ? AND url = ? AND fetched != url",
+                [(why, key, url) for key, (url, why) in json.loads(old[0]).items()],
+            )
+            c.execute("DELETE FROM kv WHERE key = 'photo_tries'")
 
 
 def open_db(path: Path) -> DB:
