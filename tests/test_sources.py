@@ -125,3 +125,24 @@ def test_a_stored_listing_that_is_elsewhere_is_not_opened(opened, name):
     with pytest.raises(collect.CollectError):
         sources.detail(name, "k", "https://other.test/turtle-statue-123")
     assert not opened
+
+
+def test_filtering_checks_each_link_without_comparing_it_to_the_other_links(monkeypatch):
+    class Link(str):
+        comparisons = 0
+
+        def __eq__(self, other):
+            Link.comparisons += 1
+            return super().__eq__(other)
+
+        __hash__ = str.__hash__
+
+    items = [
+        collect.Item(str(i), "Figure", Link(f"https://{host}/{i}"))
+        for i, host in enumerate(["other.test", "shop.example"] * 20)
+    ]
+    monkeypatch.setattr(sources, "SHOPS", [SHOP])
+    monkeypatch.setattr(sources.collect, "page", lambda *_: items)
+    got = sources.jobs()[0][1]()
+    assert [i.key for i in got] == [str(i) for i in range(1, 40, 2)]
+    assert Link.comparisons <= len(items)
