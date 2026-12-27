@@ -104,6 +104,8 @@ def migrate(c: sqlite3.Connection) -> None:
             " COALESCE(CAST(strftime('%s', at) AS INTEGER), 0) FROM votes_before_rev"
         )
         c.execute("DROP TABLE votes_before_rev")
+    # NULL predates full name checks. An empty string means the shop gave the whole name.
+    add_column(c, "listings", "name_check", "TEXT")
     # The id of the first listing of the statue this one shares with another shop; NULL when
     # alone. A head has NULL and is named by the others.
     add_column(c, "listings", "twin_of", "INTEGER")

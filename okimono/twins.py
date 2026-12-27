@@ -13,13 +13,14 @@ import io
 import logging
 import re
 import unicodedata
+from typing import Callable
 
 from fieldkit import images, runs
 from fieldkit.db import DB
 from fieldkit.llm import LLM
 from PIL import Image
 
-from . import judge
+from . import judge, profile
 from .config import Settings
 
 log = logging.getLogger(__name__)
@@ -284,7 +285,12 @@ def group(
     photo matches and stored answers are applied. Returns the number of links made."""
     backfill(db, s, 1_000_000)  # every listing with a photo counts towards a placeholder
     unlink_placeholders(db)
-    shown = {r["id"]: r for r in recent(db, 0)}
+    prof = profile.load(db)
+    shown = {
+        r["id"]: r
+        for r in recent(db, 0)
+        if profile.name_allowed(r["name"], r["name_check"], prof)
+    }
     pool, asked, capped, failures = list(shown.values()), set(), False, 0
     mail = [shown[r["id"]] for r in picks + (others or []) if r["id"] in shown]
     # Every photo first: a pair it links needs no question.
@@ -356,7 +362,7 @@ def settle(db: DB, picks: list[dict]) -> list[dict]:
     return out
 
 
-def cards(db: DB, rows: list[dict]) -> list[dict]:
+def cards(db: DB, rows: list[dict], include: Callable[[dict], bool] | None = None) -> list[dict]:
     """One card per statue: the earliest shown listing's row, with ``shops`` holding every
     shown listing of the statue. A dropped or unjudged member is never in it."""
     shown: dict[int, list[dict]] = {}
@@ -375,6 +381,8 @@ def cards(db: DB, rows: list[dict]) -> list[dict]:
         # The group is stood for by its earliest member that is judged and not dropped, so a
         # listing dropped meanwhile does not take its statue with it.
         members = shown.get(key) or ([] if mine["dropped"] else [r])
+        if include:
+            members = [m for m in members if include(m)]
         if members:
             best = max(members, key=lambda m: m["liked"])  # the reason is for that verdict
             told = {"liked": best["liked"], "reason": best["reason"]}

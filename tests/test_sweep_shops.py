@@ -2,6 +2,7 @@
 what is held and what the Runs page says. Every name and number here is made up."""
 
 # pylint: disable=redefined-outer-name  # pytest fixtures are injected by name
+import pytest
 import test_app
 from fastapi.testclient import TestClient
 from fieldkit import collect, runs
@@ -132,3 +133,163 @@ def test_the_runs_page_says_how_many_listings_a_shops_read_left_out(env):
     state["shop"] = ["1", "2", "3"]
     sweep.run(db, s)
     assert said not in client.get("/runs").text
+
+
+def test_a_change_after_the_display_name_counts_for_a_verdict(env):
+    s, db, state = env
+    sweep.run(db, s)
+    prefix = "A" * collect.MAX_NAME
+    state["shop"] = [item("3", prefix + " blue"), item("4", prefix + " cast off")]
+    sweep.run(db, s)
+    assert state["asked"] == [prefix]
+    assert db.one("SELECT dropped FROM listings WHERE key = '4'")["dropped"]
+    state["shop"] = [item("3", prefix + " green")]
+    sweep.run(db, s)
+    assert state["asked"] == [prefix, prefix]
+    state["shop"] = [item("3", prefix + " Villain")]
+    sweep.run(db, s)
+    assert db.one("SELECT dropped FROM listings WHERE key = '3'")["dropped"]
+    assert state["asked"] == [prefix, prefix]
+
+
+def test_the_backlog_keeps_the_full_name_check(env):
+    s, db, state = env
+    state["shop"] = [item("1", "A" * collect.MAX_NAME + " Villain")]
+    sweep.run(db, s)
+    sweep.backlog(db, s, 5)
+    assert state["asked"] == []
+    assert db.one("SELECT dropped FROM listings WHERE key = '1'")["dropped"]
+
+
+@pytest.mark.parametrize("field", ["never", "exclude"])
+def test_an_off_page_retry_waits_for_the_full_name_after_an_edit(env, field):
+    s, db, state = env
+    sweep.run(db, s)
+    prefix = "A" * collect.MAX_NAME
+    long_name = item("3", prefix + " blue")
+    state["shop"], state["mail"] = [long_name], "failed: SMTPConnectError"
+    sweep.run(db, s)
+    profile.save(db, profile.load(db) | {field: ["blue"]})
+    state["shop"], state["mail"] = ["1"], "sent"
+    sweep.run(db, s)
+    assert state["asked"] == [prefix] and not state["sent"]
+    assert sweep.seen.fresh(db, "Shop", ["3"]) == ["3"]
+    state["shop"] = [long_name]
+    sweep.run(db, s)
+    assert db.one("SELECT dropped FROM listings WHERE key = '3'")["dropped"]
+    assert state["asked"] == [prefix] and not state["sent"]
+
+
+def test_an_off_page_rename_waits_for_the_new_rules(env):
+    s, db, state = env
+    sweep.run(db, s)
+    prefix = "A" * collect.MAX_NAME
+    state["shop"] = [item("3", prefix + " blue")]
+    sweep.run(db, s)
+    state["shop"], state["model"] = [item("3", prefix + " red")], {prefix: None}
+    sweep.run(db, s)
+    profile.save(db, profile.load(db) | {"never": ["red"]})
+    state["shop"], state["model"] = ["1"], {}
+    sweep.run(db, s)
+    assert state["asked"] == [prefix, prefix]
+    assert db.one("SELECT judged FROM listings WHERE key = '3'")["judged"] is None
+    state["shop"] = [item("3", prefix + " red")]
+    sweep.run(db, s)
+    assert db.one("SELECT dropped FROM listings WHERE key = '3'")["dropped"]
+
+
+def test_a_backlog_edit_holds_both_waiting_and_unsent_names_until_a_read(env):
+    s, db, state = env
+    prefix = "A" * collect.MAX_NAME
+    state["shop"] = [item("1", prefix + " blue"), item("2", prefix + " red")]
+    sweep.run(db, s)
+    state["mail"] = "failed: SMTPConnectError"
+    assert sweep.backlog(db, s, 1).endswith("mail failed: SMTPConnectError")
+    profile.save(db, profile.load(db) | {"exclude": ["blue"]})
+    state["mail"] = "sent"
+    sweep.backlog(db, s, 5)
+    assert state["asked"] == [prefix] and not state["sent"]
+    assert [r["key"] for r in db.all(sweep.OWED, -1)] == ["1"]
+    assert [r["key"] for r in db.all(sweep.WAITING)] == ["2"]
+    sweep.run(db, s)
+    sweep.backlog(db, s, 5)
+    assert subjects(state) == [ONE]
+    assert db.one("SELECT dropped FROM listings WHERE key = '1'")["dropped"]
+    assert db.one("SELECT mailed FROM listings WHERE key = '2'")["mailed"]
+
+
+def test_old_names_at_the_limit_wait_but_complete_names_can_be_checked(env):
+    s, db, state = env
+    prefix = "A" * collect.MAX_NAME
+    state["shop"] = [item("1", prefix), "2"]
+    sweep.run(db, s)
+    db.run("UPDATE listings SET name_check = NULL")  # rows from before the migration
+    sweep.backlog(db, s, 5)
+    assert state["asked"] == ["Item 2"]
+    assert [r["key"] for r in db.all(sweep.WAITING)] == ["1"]
+    sweep.run(db, s)  # the shop confirms the name was exactly that length
+    sweep.backlog(db, s, 5)
+    assert state["asked"] == ["Item 2", prefix]
+
+
+def test_an_older_shop_cannot_join_a_pick_with_an_outdated_name_check(env):
+    s, db, state = env
+    prefix = "A" * collect.MAX_NAME
+    state["shop"] = [item("1", prefix + " blue"), "2"]
+    sweep.run(db, s)
+    state["mail"] = "failed: SMTPConnectError"
+    sweep.backlog(db, s, 5)
+    old, new = db.all("SELECT * FROM listings ORDER BY id")
+    sweep.twins.link(db, old, new, "model")
+    profile.save(db, profile.load(db) | {"never": ["blue"]})
+    state["mail"] = "sent"
+    sweep.backlog(db, s, 5)
+    assert subjects(state) == [ONE]
+    assert db.get(sweep.LAST_MAIL, {})["ids"] == [new["id"]]
+    assert db.one("SELECT mailed FROM listings WHERE key = '1'")["mailed"] is None
+
+
+@pytest.mark.parametrize("liked", [1, 2])
+def test_grouped_mail_checks_each_shop_again_after_selection(env, monkeypatch, liked):
+    s, db, state = env
+    sweep.run(db, s)
+    prefix = "A" * collect.MAX_NAME
+    state["shop"] = ["3", item("4", prefix + " blue")]
+    state["model"] = {name: (False, liked, "") for name in ("Item 3", prefix)}
+    settle = sweep.twins.settle
+
+    def edit(db_, rows):
+        sweep.twins.link(db_, rows[0], rows[1], "model")
+        profile.save(db_, profile.load(db_) | {"never": ["blue"]})
+        return settle(db_, rows)
+
+    monkeypatch.setattr(sweep.twins, "settle", edit)
+    sweep.run(db, s)
+    shown = db.one("SELECT id FROM listings WHERE key = '3'")["id"]
+    assert db.get(sweep.LAST_MAIL, {})["ids"] == [shown]
+    assert sweep.seen.fresh(db, "Shop", ["3", "4"]) == ["4"]
+
+
+def test_a_past_exclusion_waits_for_a_fresh_check_before_it_can_drop_a_listing(env):
+    s, db, state = env
+    prefix = "A" * collect.MAX_NAME
+    state["shop"] = [item("1", prefix + " Villain")]
+    sweep.run(db, s)
+    profile.save(db, profile.load(db) | {"never": []})
+    sweep.backlog(db, s, 5)
+    assert not state["asked"] and db.all(sweep.WAITING)
+    sweep.run(db, s)
+    sweep.backlog(db, s, 5)
+    assert state["asked"] == [prefix] and subjects(state) == [ONE]
+
+
+def test_a_backlog_verdict_cannot_follow_a_rename_after_the_display_limit(env):
+    s, db, state = env
+    prefix = "A" * collect.MAX_NAME
+    state["shop"] = [item("1", prefix + " red")]
+    sweep.run(db, s)
+    before = dict(db.one(sweep.WAITING))
+    state["shop"] = [item("1", prefix + " blue")]
+    sweep.run(db, s)
+    assert not sweep.record_same(db, before, sweep.stored_item(before), (False, 2, ""))
+    assert db.all(sweep.WAITING)
