@@ -17,22 +17,27 @@ if [[ "$1 $2" == "pr create" ]]; then
     [[ -n "$GH_CREATED" ]]
     exit
 fi
+if [[ "$1 $2" == "pr list" ]] && grep -q '^pr create ' "$GH_ASKED"; then
+    GH_ANSWER=$GH_AFTER
+fi
 while [[ "$1" != "--jq" ]]; do shift; done
 jq -r "$2" <<<"$GH_ANSWER"
 """
 
 
-def call(tmp_path, answer, *args, created=""):
+def call(tmp_path, answer, *args, created="", after=None):
     """Source the script, call one of its functions; what it did, and what it asked gh."""
     gh, asked = tmp_path / "gh", tmp_path / "asked"
     gh.write_text(GH, encoding="utf-8")
     gh.chmod(0o755)
+    asked.write_text("", encoding="utf-8")
     env = {
         **os.environ,
         "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
         "GH_ANSWER": json.dumps(answer),
         "GH_ASKED": str(asked),
         "GH_CREATED": created,
+        "GH_AFTER": json.dumps(after),
     }
     line = 'source "$1"; shift; "$@"'
     done = subprocess.run(
@@ -46,8 +51,13 @@ def call(tmp_path, answer, *args, created=""):
     return done, asked.read_text(encoding="utf-8")
 
 
-def pull(url, commit=HEAD, cross=False):
-    return {"url": url, "headRefOid": commit, "isCrossRepository": cross}
+def pull(url, commit=HEAD, cross=False, base="main"):
+    return {
+        "url": url,
+        "headRefOid": commit,
+        "isCrossRepository": cross,
+        "baseRefName": base,
+    }
 
 
 def release(tmp_path, answer, **more):
@@ -56,21 +66,43 @@ def release(tmp_path, answer, **more):
 
 
 def test_the_pull_request_a_run_before_opened_is_found_again(tmp_path):
-    listed = [pull("other-repo", cross=True), pull("other-commit", OTHER), pull("own")]
+    listed = [pull("cross", cross=True), pull("next", base="next"), pull("own")]
     done, asked = release(tmp_path, listed)
     assert (done.returncode, done.stdout) == (0, "own\n")
+    assert f"pr list --head {BRANCH} --base main" in asked
     assert "pr create" not in asked
 
 
 def test_without_its_own_pull_request_it_opens_one(tmp_path):
-    for listed in ([], [pull("other-repo", cross=True)], [pull("other-commit", OTHER)]):
-        done, asked = release(tmp_path, listed, created="new")
+    for listed in ([], [pull("cross", cross=True)], [pull("next", base="next")]):
+        done, asked = release(tmp_path, listed, created="new", after=[pull("new")])
         assert (done.returncode, done.stdout) == (0, "new\n")
         assert f"pr create --base main --head {BRANCH}" in asked
 
 
+def test_it_stops_when_the_branch_is_at_another_commit(tmp_path):
+    done, asked = release(tmp_path, [pull("other-commit", OTHER)], created="new")
+    assert done.returncode == 1 and not done.stdout.strip()
+    assert "cannot confirm the pull request" in done.stderr
+    assert "pr create" not in asked
+
+
+def test_it_confirms_the_new_pull_request_before_printing_its_url(tmp_path):
+    for after in (
+        [],
+        [pull("new", OTHER)],
+        [pull("next")],
+        [pull("new", base="next")],
+        [pull("new", cross=True)],
+    ):
+        done, asked = release(tmp_path, [], created="new", after=after)
+        assert done.returncode == 1 and not done.stdout.strip()
+        assert asked.count("pr create ") == 1
+        assert asked.count("pr list ") == 2
+
+
 def test_it_stops_when_none_can_be_opened(tmp_path):
-    done, _ = release(tmp_path, [pull("other-commit", OTHER)])
+    done, _ = release(tmp_path, [])
     assert done.returncode == 1 and not done.stdout.strip()
     assert "none could be opened" in done.stderr
 
@@ -114,6 +146,11 @@ if [[ "$command" == "pr create" ]]; then
     exit
 fi
 while [[ "$1" != "--jq" ]]; do shift; done
+if [[ "$command" == "pr list" && -f "$GH_BODY" ]]; then
+    jq -n --arg head "$(git rev-parse HEAD)" \\
+        '[{url:"new", headRefOid:$head, isCrossRepository:false, baseRefName:"main"}]' | jq -r "$2"
+    exit
+fi
 jq --arg command "$command" '.[$command]' <<<"$GH_ANSWER" | jq -r "$2"
 """
 DOCKER = f"""#!/usr/bin/env bash

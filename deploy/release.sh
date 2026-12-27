@@ -19,22 +19,38 @@ build_run() { # <tag> <commit>
 		--jq "[.[] | select(.headSha == \"$2\")][0] // {} | [.status, .url, .conclusion] | @tsv"
 }
 
-# The URL of the open pull request from the repository's own branch at a commit, or nothing.
+# Reuse a pull request to main only while it still names the commit we pushed.
 own_pull_request() { # <branch> <commit>
-	gh pr list --head "$1" --state open --limit 100 --json url,isCrossRepository,headRefOid \
-		--jq "[.[] | select(.isCrossRepository == false and .headRefOid == \"$2\") | .url][0] // empty"
+	local open head url
+	open="$(gh pr list --head "$1" --base main --state open --limit 100 \
+		--json url,isCrossRepository,headRefOid,baseRefName \
+		--jq '[.[] | select(.isCrossRepository == false and .baseRefName == "main")][0] |
+			select(. != null) | [.headRefOid, .url] | @tsv')" || return 1
+	[[ -n "$open" ]] || return 0
+	IFS=$'\t' read -r head url <<<"$open"
+	if [[ "$head" != "$2" || -z "$url" ]]; then
+		echo "cannot confirm the pull request from $1 to main at $2. Check the branch and run again." >&2
+		return 1
+	fi
+	echo "$url"
 }
 
 # Print the URL of this release's pull request, opening it if a run before did not.
 release_pull_request() { # <branch> <commit> <title> <body file>
-	local open
+	local open created
 	open="$(own_pull_request "$1" "$2")" || return 1
-	if [[ -n "$open" ]]; then
-		echo "$open"
-	elif ! gh pr create --base main --head "$1" --title "$3" --body-file "$4"; then
-		echo "no pull request from $1 at $2, and none could be opened: run again" >&2
-		return 1
+	if [[ -z "$open" ]]; then
+		if ! created="$(gh pr create --base main --head "$1" --title "$3" --body-file "$4")"; then
+			echo "no pull request from $1 at $2, and none could be opened: run again" >&2
+			return 1
+		fi
+		open="$(own_pull_request "$1" "$2")" || return 1
+		if [[ -z "$open" || "$open" != "$created" ]]; then
+			echo "cannot confirm the new pull request from $1 to main at $2. Check the branch and run again." >&2
+			return 1
+		fi
 	fi
+	echo "$open"
 }
 
 # Sourced, as the tests do: only the functions above.
