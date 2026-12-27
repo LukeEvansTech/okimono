@@ -351,6 +351,12 @@ def fill_detail(db: DB, s: Settings, model: LLM, listing: dict) -> dict:
     return _stored_detail(db, listing["id"])
 
 
+def needs_name(db: DB, i: collect.Item) -> bool:
+    """A profile edit can invalidate a shortened name while another listing is judged."""
+    check = name_check(i)
+    return check != "" and profile.name_allowed(i.name, check, profile.load(db)) is None
+
+
 def keywords(i: collect.Item, prof: dict) -> int | None:
     """The listing's score by the keywords and the likes, below 0 to hide it; None when they
     cannot be read on it, and it is then held for the next sweep."""
@@ -360,6 +366,12 @@ def keywords(i: collect.Item, prof: dict) -> int | None:
             return None
         if not allowed:
             return -1
+        if name_check(i):
+            # Cutting the name can turn part of a word into a whole excluded word.
+            # The full name passed. Check tags and link, then rank the display text.
+            if profile.score("", i.tags, i.url, prof)[0] < 0:
+                return -1
+            prof = prof | {"exclude": [], "never": []}
         return profile.score(i.name, i.tags, i.url, prof)[0]
     except Exception as e:  # pylint: disable=broad-exception-caught
         log.warning("held a listing from %s: %s", i.source, type(e).__name__)
@@ -387,7 +399,7 @@ def judge_new(db: DB, s: Settings, model: LLM, prof: dict, new: list[collect.Ite
         if r["dropped"]:  # held over from an earlier sweep and dropped since, by its own page
             out["hidden"] += 1
             continue
-        if score is None:
+        if score is None or needs_name(db, i):
             out["unchecked"].append((i.source, i.key))
             continue
         if score < 0:
@@ -400,6 +412,9 @@ def judge_new(db: DB, s: Settings, model: LLM, prof: dict, new: list[collect.Ite
         got, name = ask(db, s, model, prof, r, i)
         # A photo that would not download cost no model call, so it uses none of the cap.
         out["asked"] += not (got is None and r["image"] and not name)
+        if needs_name(db, i):
+            out["unchecked"].append((i.source, i.key))
+            continue
         if got is None:
             out["unanswered"].append((i.source, i.key))
             continue
@@ -452,6 +467,8 @@ def ask(db: DB, s: Settings, model: LLM, prof: dict, r: dict, i: collect.Item):
     if r["image"] and not name:
         return None, ""
     jpeg = images.as_jpeg((s.img_dir / name).read_bytes(), 768) if name else None
+    if needs_name(db, i):  # downloading the photo can take time
+        return None, name
     return judge.listing(db, model, prof, i.name, i.source, i.tags, jpeg), name
 
 
@@ -484,7 +501,7 @@ def recheck(
         if r["judged"] and r["judged_as"] == sig(i):
             continue
         score = keywords(i, prof)
-        if score is None:
+        if score is None or needs_name(db, i):
             continue
         if score < 0:
             record(db, r["id"], i, (True, 0, "hidden by a keyword"))
@@ -493,6 +510,8 @@ def recheck(
             continue
         budget -= 1
         got, _ = ask(db, s, model, prof, r, i)
+        if needs_name(db, i):
+            continue
         if got is None:
             unanswered += 1
         else:
@@ -790,8 +809,9 @@ def ready_mail(db: DB, prof: dict) -> list[dict]:
     """Check owed picks again, leaving any that need a fresh shop read in the queue."""
     ready = []
     for r in db.all(OWED, -1):
-        score = keywords(stored_item(r), prof)
-        if score is None:
+        i = stored_item(r)
+        score = keywords(i, prof)
+        if score is None or needs_name(db, i):
             continue
         if score < 0:
             db.run(
@@ -817,11 +837,14 @@ def _backlog(db: DB, s: Settings, cap: int, notify_on: bool) -> str:
     c = s.common
     model = LLM(c.llm_url, c.llm_key, c.llm_model)
     prof = profile.load(db) | {"ratings": votes.for_prompt(db)}
-    asked = answered = 0
+    asked = answered = held = 0
     for r in map(dict, db.all(WAITING)):
         if asked >= cap:
             break
         i = stored_item(r)
+        if needs_name(db, i):
+            held += 1
+            continue
         score = keywords(i, prof)
         if score is None:
             continue
@@ -830,7 +853,9 @@ def _backlog(db: DB, s: Settings, cap: int, notify_on: bool) -> str:
             continue
         got, name = ask(db, s, model, prof, r, i)
         asked += not (got is None and r["image"] and not name)
-        if got is not None:
+        if needs_name(db, i):
+            held += 1
+        elif got is not None:
             answered += record_same(db, r, i, got)
     left = len(db.all(WAITING))
     # Grouped before anything is mailed: a statue two shops list is one card, and the photo
@@ -849,7 +874,9 @@ def _backlog(db: DB, s: Settings, cap: int, notify_on: bool) -> str:
         if mails[-1] != "sent":
             break
     out = f"backlog: {answered} judged, {left} left, mail {', '.join(mails) or 'none'}"
-    if left and not answered and cap > 0:
+    if held:
+        out += f", {held} awaiting a fresh shop read"
+    if left > held and not answered and cap > 0:
         out += "; failed: nothing was judged"
     log.info("%s, model calls %s", out, model.usage.calls)
     return out

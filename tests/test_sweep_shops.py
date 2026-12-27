@@ -293,3 +293,41 @@ def test_a_backlog_verdict_cannot_follow_a_rename_after_the_display_limit(env):
     sweep.run(db, s)
     assert not sweep.record_same(db, before, sweep.stored_item(before), (False, 2, ""))
     assert db.all(sweep.WAITING)
+
+
+@pytest.mark.parametrize("backlog", [True, False])
+def test_an_edit_during_judging_holds_the_current_and_next_long_name(env, monkeypatch, backlog):
+    s, db, state = env
+    prefix = "A" * collect.MAX_NAME
+    if not backlog:
+        sweep.run(db, s)
+    state["shop"] = [item("3", prefix + " blue"), item("4", prefix + " green")]
+    listing = sweep.judge.listing
+
+    def edit(*args):
+        profile.save(db, profile.load(db) | {"never": ["blue", "green"]})
+        return listing(*args)
+
+    monkeypatch.setattr(sweep.judge, "listing", edit)
+    sweep.run(db, s)
+    if backlog:
+        assert "failed" not in sweep.backlog(db, s, 5)
+        assert "2 awaiting a fresh shop read" in sweep.backlog(db, s, 5)
+    else:
+        assert sweep.seen.fresh(db, "Shop", ["3", "4"]) == ["3", "4"]
+    assert state["asked"] == [prefix] and not state["sent"]
+    assert not db.all("SELECT id FROM listings WHERE judged IS NOT NULL")
+
+
+def test_a_cut_word_is_not_an_exclusion_but_tags_and_links_still_count(env):
+    s, db, state = env
+    sweep.run(db, s)
+    prefix = "A" * (collect.MAX_NAME - len(" Villain")) + " Villain"
+    plain, tagged, linked = [item(key, prefix + "ous") for key in ("3", "4", "5")]
+    tagged.tags = ["Villain"]
+    linked.url += "/Villain"
+    state["shop"] = [plain, tagged, linked]
+    sweep.run(db, s)
+    assert state["asked"] == [prefix]
+    hidden = db.all("SELECT key FROM listings WHERE dropped ORDER BY key")
+    assert [r["key"] for r in hidden] == ["4", "5"]

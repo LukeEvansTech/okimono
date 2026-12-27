@@ -287,9 +287,7 @@ def group(
     unlink_placeholders(db)
     prof = profile.load(db)
     shown = {
-        r["id"]: r
-        for r in recent(db, 0)
-        if profile.name_allowed(r["name"], r["name_check"], prof)
+        r["id"]: r for r in recent(db, 0) if profile.name_allowed(r["name"], r["name_check"], prof)
     }
     pool, asked, capped, failures = list(shown.values()), set(), False, 0
     mail = [shown[r["id"]] for r in picks + (others or []) if r["id"] in shown]
