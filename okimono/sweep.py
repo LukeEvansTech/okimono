@@ -15,6 +15,7 @@ import hashlib
 import io
 import json
 import logging
+from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -26,6 +27,7 @@ from PIL import Image, ImageChops
 
 from . import judge, profile, sources, twins, votes
 from .config import Settings
+from .names import checked_names, name_check, stored_item
 
 log = logging.getLogger(__name__)
 ENV = Environment(
@@ -56,6 +58,8 @@ def sig(i: collect.Item) -> str:
     """What a verdict was given for: the title, the tags, the link (the keywords read it),
     and whether there was a photo, so one given on the words alone ends when a photo comes."""
     told = [i.name, i.tags, i.url, bool(i.image)]
+    if check := name_check(i):
+        told.append(check.partition(":")[2])  # a rules edit alone is not a rename
     return hashlib.sha256(json.dumps(told).encode()).hexdigest()[:16]
 
 
@@ -137,10 +141,10 @@ def store(db: DB, items: list[collect.Item]) -> None:
     with db.tx() as c:
         c.executemany(
             "INSERT INTO listings (source, key, name, url, price, image, tags, first_seen,"
-            " last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " last_seen, name_check) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             " ON CONFLICT(source, key) DO UPDATE SET name = excluded.name, url = excluded.url,"
             " price = excluded.price, image = excluded.image, tags = excluded.tags,"
-            " last_seen = excluded.last_seen",
+            " last_seen = excluded.last_seen, name_check = excluded.name_check",
             [
                 (
                     i.source,
@@ -152,6 +156,7 @@ def store(db: DB, items: list[collect.Item]) -> None:
                     json.dumps(i.tags),
                     stamp,
                     stamp,
+                    name_check(i),
                 )
                 for i in items
             ],
@@ -174,13 +179,7 @@ def pending(db: DB, source: str, showing: set[str]) -> list[collect.Item]:
         " WHERE x.source = l.source AND x.key = l.key)",
         source,
     )
-    return [
-        collect.Item(
-            r["key"], r["name"], r["url"], r["price"], r["image"], json.loads(r["tags"]), source
-        )
-        for r in rows
-        if r["key"] not in showing
-    ]
+    return [stored_item(r) for r in rows if r["key"] not in showing]
 
 
 def unjudged(db: DB, source: str, showing: set[str]) -> list[collect.Item]:
@@ -191,13 +190,7 @@ def unjudged(db: DB, source: str, showing: set[str]) -> list[collect.Item]:
         " AND dropped = 0",
         source,
     )
-    return [
-        collect.Item(
-            r["key"], r["name"], r["url"], r["price"], r["image"], json.loads(r["tags"]), source
-        )
-        for r in rows
-        if r["key"] not in showing
-    ]
+    return [stored_item(r) for r in rows if r["key"] not in showing]
 
 
 def last_mail(db: DB) -> dict | None:
@@ -238,10 +231,7 @@ def restorable(r: dict) -> bool:
     changed the title, tags or link while it was hidden."""
     if not (r["dropped"] and r["reason"] == PAGE_DROP and r["judged"] and r["judged_as"]):
         return False
-    item = collect.Item(
-        r["key"], r["name"], r["url"], r["price"], r["image"], json.loads(r["tags"]), r["source"]
-    )
-    return sig(item) == r["judged_as"]
+    return sig(stored_item(r)) == r["judged_as"]
 
 
 def restore(db: DB, listing_id: int) -> bool:
@@ -330,10 +320,27 @@ def fill_detail(db: DB, s: Settings, model: LLM, listing: dict) -> dict:
     return _stored_detail(db, listing["id"])
 
 
+def needs_name(db: DB, i: collect.Item) -> bool:
+    """A profile edit can invalidate a shortened name while another listing is judged."""
+    check = name_check(i)
+    return check != "" and profile.name_allowed(i.name, check, profile.load(db)) is None
+
+
 def keywords(i: collect.Item, prof: dict) -> int | None:
     """The listing's score by the keywords and the likes, below 0 to hide it; None when they
     cannot be read on it, and it is then held for the next sweep."""
     try:
+        allowed = profile.name_allowed(i.name, name_check(i), prof)
+        if allowed is None:
+            return None
+        if not allowed:
+            return -1
+        if name_check(i):
+            # Cutting the name can turn part of a word into a whole excluded word.
+            # The full name passed. Check tags and link, then rank the display text.
+            if profile.score("", i.tags, i.url, prof)[0] < 0:
+                return -1
+            prof = prof | {"exclude": [], "never": []}
         return profile.score(i.name, i.tags, i.url, prof)[0]
     except Exception as e:  # pylint: disable=broad-exception-caught
         log.warning("held a listing from %s: %s", i.source, type(e).__name__)
@@ -361,7 +368,7 @@ def judge_new(db: DB, s: Settings, model: LLM, prof: dict, new: list[collect.Ite
         if r["dropped"]:  # held over from an earlier sweep and dropped since, by its own page
             out["hidden"] += 1
             continue
-        if score is None:
+        if score is None or needs_name(db, i):
             out["unchecked"].append((i.source, i.key))
             continue
         if score < 0:
@@ -374,6 +381,9 @@ def judge_new(db: DB, s: Settings, model: LLM, prof: dict, new: list[collect.Ite
         got, name = ask(db, s, model, prof, r, i)
         # A photo that would not download cost no model call, so it uses none of the cap.
         out["asked"] += not (got is None and r["image"] and not name)
+        if needs_name(db, i):
+            out["unchecked"].append((i.source, i.key))
+            continue
         if got is None:
             out["unanswered"].append((i.source, i.key))
             continue
@@ -396,12 +406,17 @@ def one_per_statue(db: DB, s: Settings, model: LLM, out: dict, pair: bool) -> No
     if pair:  # also with no pick: a new photo can make an old link a placeholder's
         twins.group(db, s, model, out["picks"], s.twin_cap, out["rest"])
         # A shop's listing of a statue that is a pick elsewhere is a pick, as New and Today have it.
+        prof = profile.load(db)
+
+        def current(r: dict) -> bool:
+            return profile.name_allowed(r["name"], r["name_check"], prof) is True
+
         for r in list(out["rest"]):
-            liked = max((card["liked"] for card in twins.cards(db, [r])), default=0)
+            liked = max((card["liked"] for card in twins.cards(db, [r], current)), default=0)
             if liked >= 2:
                 out["rest"].remove(r)
                 out["picks"].append(r | {"liked": liked})
-        out["picks"] = in_order(out["picks"], profile.load(db))
+        out["picks"] = in_order(out["picks"], prof)
         # One listing per statue over the whole mail: a pick stands for its statue before any
         # other listing of it does.
         kept = {id(r) for r in twins.settle(db, out["picks"] + out["rest"])}
@@ -421,6 +436,8 @@ def ask(db: DB, s: Settings, model: LLM, prof: dict, r: dict, i: collect.Item):
     if r["image"] and not name:
         return None, ""
     jpeg = images.as_jpeg((s.img_dir / name).read_bytes(), 768) if name else None
+    if needs_name(db, i):  # downloading the photo can take time
+        return None, name
     return judge.listing(db, model, prof, i.name, i.source, i.tags, jpeg), name
 
 
@@ -453,7 +470,7 @@ def recheck(
         if r["judged"] and r["judged_as"] == sig(i):
             continue
         score = keywords(i, prof)
-        if score is None:
+        if score is None or needs_name(db, i):
             continue
         if score < 0:
             record(db, r["id"], i, (True, 0, "hidden by a keyword"))
@@ -462,6 +479,8 @@ def recheck(
             continue
         budget -= 1
         got, _ = ask(db, s, model, prof, r, i)
+        if needs_name(db, i):
+            continue
         if got is None:
             unanswered += 1
         else:
@@ -581,16 +600,32 @@ def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
 def deliver(db: DB, s: Settings, sorted_: dict, send: bool) -> str:
     """Mail the picks and the rest; 'sent', 'off' or 'failed: <reason>'."""
     c = s.common
-    # A listing's own page may have dropped it while this sweep was judging.
-    gone = {r["id"] for r in db.all("SELECT id FROM listings WHERE dropped = 1")}
-    # A dropped listing is not left to stand for its statue: cards picks another member.
-    picks = twins.cards(db, sorted_["picks"])
-    # Another listing stands as itself, with the shops this mail has for its statue beside
-    # it: an older listing of the statue was mailed already, in its own place.
+    prof = profile.load(db)
+
+    def eligible(r: dict) -> bool:
+        score = keywords(stored_item(r), prof)
+        return score is not None and score >= 0
+
+    def shops_for(r: dict) -> list[dict]:
+        # A page can drop a listing or the rules can change while the model is answering.
+        shops = []
+        for source, key in [(r["source"], r["key"]), *r.get("also", [])]:
+            member = db.one(BY_KEY, source, key)
+            if not member or member["dropped"]:
+                continue
+            shop = dict(member)
+            if eligible(shop):
+                shops.append(shop)
+            else:
+                sorted_.setdefault("unchecked", []).append((source, key))
+        return shops
+
+    # A pick brings along older shops too. Check them before choosing the title and reason.
+    ready = [shops[0] for r in sorted_["picks"] if (shops := shops_for(r))]
+    picks = twins.cards(db, ready, eligible)
     rest = []
     for r in sorted_["rest"]:
-        also = [db.one(BY_KEY, source, key) for source, key in r.get("also", [])]
-        shops = [dict(m) for m in [r, *also] if m and m["id"] not in gone]
+        shops = shops_for(r)
         if shops:
             rest.append(shops[0] | {"shops": shops})
     if not picks and not rest:
@@ -722,7 +757,8 @@ def record_same(db: DB, r: dict, i: collect.Item, got: tuple[bool, int, str]) ->
     in one statement: a sweep in the server's process may have changed it meanwhile."""
     db.run(
         "UPDATE listings SET dropped = ?, liked = ?, reason = ?, judged = ?, judged_as = ?"
-        " WHERE id = ? AND judged IS NULL AND name = ? AND tags = ? AND url = ? AND image = ?",
+        " WHERE id = ? AND judged IS NULL AND name = ? AND tags = ? AND url = ? AND image = ?"
+        " AND name_check IS ?",
         int(got[0]),
         got[1],
         got[2] if got[2] != PAGE_DROP else "",
@@ -733,8 +769,28 @@ def record_same(db: DB, r: dict, i: collect.Item, got: tuple[bool, int, str]) ->
         r["tags"],
         r["url"],
         r["image"],
+        r["name_check"],
     )
     return bool(db.one("SELECT 1 FROM listings WHERE id = ? AND judged IS NOT NULL", r["id"]))
+
+
+def ready_mail(db: DB, prof: dict) -> list[dict]:
+    """Check owed picks again, leaving any that need a fresh shop read in the queue."""
+    ready = []
+    for r in db.all(OWED, -1):
+        i = stored_item(r)
+        score = keywords(i, prof)
+        if score is None or needs_name(db, i):
+            continue
+        if score < 0:
+            db.run(
+                "UPDATE listings SET dropped = 1, liked = 0, reason = ? WHERE id = ?",
+                "hidden by a keyword",
+                r["id"],
+            )
+        else:
+            ready.append(dict(r))
+    return ready
 
 
 def backlog(db: DB, s: Settings, cap: int, notify_on: bool = True) -> str:
@@ -750,35 +806,35 @@ def _backlog(db: DB, s: Settings, cap: int, notify_on: bool) -> str:
     c = s.common
     model = LLM(c.llm_url, c.llm_key, c.llm_model)
     prof = profile.load(db) | {"ratings": votes.for_prompt(db)}
-    asked = answered = 0
+    asked = answered = held = 0
     for r in map(dict, db.all(WAITING)):
         if asked >= cap:
             break
-        tags = json.loads(r["tags"])
-        i = collect.Item(r["key"], r["name"], r["url"], r["price"], r["image"], tags, r["source"])
-        if profile.score(i.name, i.tags, i.url, prof)[0] < 0:
+        i = stored_item(r)
+        if needs_name(db, i):
+            held += 1
+            continue
+        score = keywords(i, prof)
+        if score is None:
+            continue
+        if score < 0:
             record(db, r["id"], i, (True, 0, "hidden by a keyword"))
             continue
         got, name = ask(db, s, model, prof, r, i)
         asked += not (got is None and r["image"] and not name)
-        if got is not None:
+        if needs_name(db, i):
+            held += 1
+        elif got is not None:
             answered += record_same(db, r, i, got)
     left = len(db.all(WAITING))
-    # The likes may have changed since a pick was judged and its mail failed or was off.
-    for r in db.all(OWED, -1):
-        if profile.score(r["name"], json.loads(r["tags"]), r["url"], prof)[0] < 0:
-            db.run(
-                "UPDATE listings SET dropped = 1, liked = 0, reason = ? WHERE id = ?",
-                "hidden by a keyword",
-                r["id"],
-            )
     # Grouped before anything is mailed: a statue two shops list is one card, and the photo
     # check costs nothing.
-    twins.group(db, s, model, [dict(r) for r in db.all(OWED, -1)], s.twin_cap)
+    twins.group(db, s, model, ready_mail(db, profile.load(db)), s.twin_cap)
     note = "These were in the shops before the watch began."
     mails = []
     while True:
-        owed = in_order([dict(r) for r in db.all(OWED, -1)], prof)[:MAX_PICKS]
+        prof = profile.load(db)
+        owed = in_order(ready_mail(db, prof), prof)[:MAX_PICKS]
         if not owed:
             break
         picks = twins.settle(db, owed)
@@ -787,7 +843,9 @@ def _backlog(db: DB, s: Settings, cap: int, notify_on: bool) -> str:
         if mails[-1] != "sent":
             break
     out = f"backlog: {answered} judged, {left} left, mail {', '.join(mails) or 'none'}"
-    if left and not answered and cap > 0:
+    if held:
+        out += f", {held} awaiting a fresh shop read"
+    if left > held and not answered and cap > 0:
         out += "; failed: nothing was judged"
     log.info("%s, model calls %s", out, model.usage.calls)
     return out
@@ -849,7 +907,9 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
         known: list[collect.Item] = []
         read: dict[str, list[str]] = {}  # the keys each shop showed this sweep
         dropped: dict[str, int] = {}  # how many malformed listings each shop's read left out
-        for got in collect.run(sources.jobs()):
+        prof = profile.load(db)
+        jobs = [(name, partial(checked_names, fetch, prof)) for name, fetch in sources.jobs()]
+        for got in collect.run(jobs):
             if got.dropped:
                 dropped[got.name] = got.dropped
             if got.items is None:  # a failed read is not an empty one

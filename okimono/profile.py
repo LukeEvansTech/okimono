@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 
+from fieldkit import collect
 from fieldkit.db import DB
 
 KEY = "profile"
@@ -82,6 +83,24 @@ def save(db: DB, prof: dict) -> None:
 def version(raw: object) -> str:
     """What a page or the phone sends back as ``seen`` with an edit."""
     return hashlib.sha256(json.dumps(raw, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def keyword_version(prof: dict) -> str:
+    return version([prof["exclude"], prof["never"]])
+
+
+def name_allowed(name: str, check: str | None, prof: dict) -> bool | None:
+    """Whether the full name passed. None means the shop must supply it again."""
+    if check is None:  # a name at the limit may already have been shortened
+        return True if len(name) < collect.MAX_NAME else None
+    if not check:
+        return True
+    rules, _, result = check.partition(":")
+    if rules != keyword_version(prof):
+        return None
+    if result == "excluded":
+        return False
+    return True if re.fullmatch("[0-9a-f]{64}", result) else None
 
 
 def current(db: DB) -> str:
