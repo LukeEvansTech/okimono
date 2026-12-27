@@ -3,6 +3,7 @@
 python -m okimono serve                         # web UI on :8080 plus the scheduled sweeps
 python -m okimono sweep [--no-notify]           # one sweep now
 python -m okimono push-test                     # one test alert to every registered phone
+python -m okimono push-forget DEVICE            # remove one phone by prefix
 python -m okimono resend                        # the last mail again, as it looks now; writes nothing
 python -m okimono sweep --sample N              # judge the N newest per shop; no mail, nothing marked
 python -m okimono backlog [--cap N] [--no-notify]  # judge what a baseline stored; mail the picks
@@ -29,6 +30,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="okimono")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("serve")
+    sub.add_parser("push-forget").add_argument("device")
     sub.add_parser("push-test")
     sub.add_parser("resend")
     sw = sub.add_parser("sweep")
@@ -56,6 +58,10 @@ def main(argv: list[str] | None = None) -> int:
         port = int(os.environ.get("PORT", "8080"))
         uvicorn.run(app, host=s.bind_address, port=port, log_config=None)
         return 0
+    if a.cmd == "push-forget":
+        said = push.forget_device(db, a.device)
+        print(said)
+        return 0 if said == "removed" else 1
     if a.cmd == "push-test":
         return push_test(db, s)
     if a.cmd == "resend":

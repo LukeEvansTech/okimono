@@ -321,6 +321,19 @@ def test_push_test_reports_each_device(env, monkeypatch, capsys, status, code):
     assert body["aps"]["alert"] == {"title": "Test alert", "body": "Okimono can reach this phone."}
 
 
+def test_push_forget_requires_one_match(env, capsys):
+    _, db, _ = env
+    for token in ("a" * 64, "a" * 8 + "b" * 56, "c" * 64):
+        push.register(db, token, "production")
+    for device in ("", "dddddddd", "aaaaaaaa"):
+        assert cli.main(["push-forget", device]) == 1
+        assert capsys.readouterr().out.startswith("failed:")
+        assert len(push.phones(db)) == 3
+    assert cli.main(["push-forget", "cccccccc"]) == 0
+    assert capsys.readouterr().out.strip() == "removed"
+    assert [p["device"] for p in push.phones(db)] == ["aaaaaaaa", "aaaaaaaa"]
+
+
 def test_the_listing_alert_fixture_is_what_the_alert_sends(env, monkeypatch):
     s, db, state, _, client = setup(env, monkeypatch)
     apple = apple_answers(monkeypatch)
