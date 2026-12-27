@@ -114,6 +114,9 @@ def migrate(c: sqlite3.Connection) -> None:
     add_column(c, "listings", "seen", "TEXT")
     # A hex difference hash of the stored photo; NULL until computed, '' for no usable photo.
     add_column(c, "listings", "photo_hash", "TEXT")
+    # When the listing last went to the back of the queue for a verdict or a mail (UTC); NULL
+    # for one that has waited since it was first seen.
+    add_column(c, "listings", "queued", "TEXT")
     # A group made before the links were recorded: each member's pair with its head is kept,
     # as confirmed.
     c.execute(

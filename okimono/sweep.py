@@ -17,6 +17,7 @@ import json
 import logging
 from functools import partial
 from pathlib import Path
+from typing import Sequence
 from zoneinfo import ZoneInfo
 
 from fieldkit import collect, design, images, mail, notify, runs, seen, verdict
@@ -25,7 +26,7 @@ from fieldkit.llm import LLM
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from PIL import Image, ImageChops
 
-from . import judge, profile, sources, twins, votes
+from . import judge, profile, queued, sources, twins, votes
 from .config import Settings
 from .names import checked_names, name_check, stored_item
 
@@ -163,34 +164,13 @@ def store(db: DB, items: list[collect.Item]) -> None:
         )
         # A shop can rename a listing after it was judged. In the same write, a verdict given
         # for another title or other tags stops counting: the listing is not shown again
-        # until the model has answered for these.
+        # until the model has answered for these. Its wait for that begins now.
         c.executemany(
-            "UPDATE listings SET judged = NULL, liked = NULL WHERE source = ? AND key = ?"
-            " AND judged_as != '' AND judged_as != ? AND dropped = 0",
-            [(i.source, i.key, sig(i)) for i in items],
+            "UPDATE listings SET judged = NULL, liked = NULL, queued = ? WHERE source = ?"
+            " AND key = ? AND judged_as != '' AND judged_as != ? AND dropped = 0"
+            " AND judged IS NOT NULL",
+            [(stamp, i.source, i.key, sig(i)) for i in items],
         )
-
-
-def pending(db: DB, source: str, showing: set[str]) -> list[collect.Item]:
-    """Listings still owed a verdict or a mail that the shop no longer shows on the page
-    read: held over a cap, unanswered, or in a mail that failed, and since pushed off it."""
-    rows = db.all(
-        "SELECT * FROM listings l WHERE l.source = ? AND NOT EXISTS (SELECT 1 FROM seen x"
-        " WHERE x.source = l.source AND x.key = l.key)",
-        source,
-    )
-    return [stored_item(r) for r in rows if r["key"] not in showing]
-
-
-def unjudged(db: DB, source: str, showing: set[str]) -> list[collect.Item]:
-    """Listings the shop renamed, whose new verdict has not come, and which it no longer
-    shows on the page read: without these the recheck would never be made."""
-    rows = db.all(
-        "SELECT * FROM listings WHERE source = ? AND judged IS NULL AND judged_as != ''"
-        " AND dropped = 0",
-        source,
-    )
-    return [stored_item(r) for r in rows if r["key"] not in showing]
 
 
 def last_mail(db: DB) -> dict | None:
@@ -347,11 +327,19 @@ def keywords(i: collect.Item, prof: dict) -> int | None:
         return None
 
 
-def judge_new(db: DB, s: Settings, model: LLM, prof: dict, new: list[collect.Item]) -> dict:
+def judge_new(
+    db: DB,
+    s: Settings,
+    model: LLM,
+    prof: dict,
+    new: list[collect.Item],
+    first: Sequence[tuple[str, str]] = (),
+) -> dict:
     """Sort this sweep's new listings. Returns the listing rows under ``picks`` and ``rest``,
     and under ``over``, ``unanswered`` and ``unchecked`` the (shop, key) pairs to leave unseen:
     over a cap, not answered by the model, or not read by the keyword pass. ``one_per_statue``
-    then reduces the picks."""
+    then reduces the picks. ``first`` (``queued.longest``) is asked about before the rest; one in
+    it that is not new keeps its call for ``recheck``."""
     out: dict = {
         "picks": [],
         "rest": [],
@@ -363,7 +351,9 @@ def judge_new(db: DB, s: Settings, model: LLM, prof: dict, new: list[collect.Ite
     out.update(answered=0, asked=0)
     # What matches his likes is asked about first, so the cap holds over the rest instead.
     scored = [(keywords(i, prof), i) for i in new]
-    for score, i in sorted(scored, key=lambda x: -(x[0] or 0)):
+    scored.sort(key=lambda x: (queued.place(first, x[1]), -(x[0] or 0)))
+    cap = s.judge_cap - len(set(first) - {(i.source, i.key) for i in new})
+    for score, i in scored:
         r = row(db, i)
         if r["dropped"]:  # held over from an earlier sweep and dropped since, by its own page
             out["hidden"] += 1
@@ -375,7 +365,7 @@ def judge_new(db: DB, s: Settings, model: LLM, prof: dict, new: list[collect.Ite
             record(db, r["id"], i, (True, 0, "hidden by a keyword"))
             out["hidden"] += 1
             continue
-        if out["asked"] >= s.judge_cap:
+        if out["asked"] >= cap:
             out["over"].append((i.source, i.key))
             continue
         got, name = ask(db, s, model, prof, r, i)
@@ -455,22 +445,35 @@ def record(db: DB, listing_id: int, i: collect.Item, got: tuple[bool, int, str])
     )
 
 
+def stale(r: dict, i: collect.Item) -> bool:
+    """Whether a stored listing's verdict was for another title or other tags."""
+    if not r or not r["judged_as"] or r["dropped"]:
+        return False
+    return not (r["judged"] and r["judged_as"] == sig(i))
+
+
 def recheck(
-    db: DB, s: Settings, model: LLM, prof: dict, known: list[collect.Item], budget: int
+    db: DB,
+    s: Settings,
+    model: LLM,
+    prof: dict,
+    known: list[collect.Item],
+    budget: int,
+    first: Sequence[tuple[str, str]] = (),
 ) -> tuple[int, int]:
     """Judge again the listings whose title or tags changed since their verdict (``store``
     has already hidden them). A listing already dropped stays dropped. Returns how many the
     model answered for and how many it did not; one with no answer, or that the keyword pass
-    cannot read, stays hidden and is asked about again next sweep."""
+    cannot read, stays hidden and is asked about again, from the back of the queue. ``first``
+    as in ``judge_new``."""
     answered = unanswered = 0
-    for i in known:
+    for i in sorted(known, key=lambda i: queued.place(first, i)):
         r = row(db, i)
-        if not r or not r["judged_as"] or r["dropped"]:
-            continue
-        if r["judged"] and r["judged_as"] == sig(i):
+        if not stale(r, i):
             continue
         score = keywords(i, prof)
         if score is None or needs_name(db, i):
+            queued.requeue(db, [(i.source, i.key)])
             continue
         if score < 0:
             record(db, r["id"], i, (True, 0, "hidden by a keyword"))
@@ -480,8 +483,10 @@ def recheck(
         budget -= 1
         got, _ = ask(db, s, model, prof, r, i)
         if needs_name(db, i):
+            queued.requeue(db, [(i.source, i.key)])
             continue
         if got is None:
+            queued.requeue(db, [(i.source, i.key)])
             unanswered += 1
         else:
             answered += 1
@@ -489,13 +494,15 @@ def recheck(
     return answered, unanswered
 
 
-def held_notes(db: DB, sorted_: dict, dropped: dict[str, int]) -> list[str]:
-    """What the last sweep left for the next one, and how many malformed listings each shop's
-    read left out (``dropped``), for the Runs page; a mail does not say it."""
+def held_notes(db: DB, sorted_: dict, dropped: dict[str, int], behind: int = 0) -> list[str]:
+    """What the last sweep left for the next one (``behind`` counts those it did not take up),
+    and how many malformed listings each shop's read left out (``dropped``), for the Runs page;
+    a mail does not say it."""
     left = {
         why: sum(len(seen.fresh(db, source, [key])) for source, key in sorted_[why])
         for why in ("unanswered", "unchecked", "over")
     }
+    left["over"] += behind
     out = []
     if left["unanswered"]:
         out.append(
@@ -890,7 +897,7 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
 
     1. read every shop (a failed read is skipped, not taken as empty);
     2. store what was read; work out which listings are new (a shop this fails for is recorded
-       as failed and skipped);
+       as failed and skipped), and take up what still waits from before (``queued``), bounded;
     3. fetch the photos and fingerprint them (while judging, and a few old ones per sweep);
     4. judge the new listings;
     5. recheck the renamed ones, whose verdicts storing the rename cleared;
@@ -907,6 +914,7 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
         known: list[collect.Item] = []
         read: dict[str, list[str]] = {}  # the keys each shop showed this sweep
         dropped: dict[str, int] = {}  # how many malformed listings each shop's read left out
+        behind = 0  # waiting listings this sweep does not take up
         prof = profile.load(db)
         jobs = [(name, partial(checked_names, fetch, prof)) for name, fetch in sources.jobs()]
         for got in collect.run(jobs):
@@ -920,13 +928,16 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
             keys = [i.key for i in got.items]
             waiting: list[collect.Item] = []  # no longer shown, and still owed a verdict or mail
             renamed: list[collect.Item] = []  # no longer shown, and to be judged again
+            later = 0
             try:
                 store(db, got.items)
                 fresh = set(seen.fresh(db, got.name, keys))
                 if not sample:
-                    renamed = unjudged(db, got.name, set(keys))
                     if seen.baselined(db, got.name):
-                        waiting = pending(db, got.name, set(keys))
+                        waiting = queued.pending(db, got.name, set(keys), s.judge_cap)
+                        later = queued.unseen(db, got.name) - len(fresh) - len(waiting)
+                    taken = {*keys, *(i.key for i in waiting)}
+                    renamed = queued.unjudged(db, got.name, taken, s.judge_cap)
             except Exception as e:  # pylint: disable=broad-exception-caught
                 log.warning("source %s failed: %s", got.name, type(e).__name__)
                 runs.source(db, run_id, got.name, error=type(e).__name__, seconds=got.seconds)
@@ -936,11 +947,18 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
             new += waiting
             known += [i for i in got.items if i.key not in fresh] + renamed
             read[got.name] = keys + [i.key for i in waiting]
+            behind += later
         prof = profile.load(db) | {"ratings": votes.for_prompt(db)}
-        sorted_ = judge_new(db, s, model, prof, new)
+        first: list[tuple[str, str]] = []
+        if not sample:
+            known = [i for i in known if stale(row(db, i), i)]
+            first = queued.longest([row(db, i) for i in new + known], s.judge_cap)
+        sorted_ = judge_new(db, s, model, prof, new, first)
         again = (0, 0)
         if not sample:
-            again = recheck(db, s, model, prof, known, s.judge_cap - sorted_["asked"])
+            over = set(sorted_["over"])  # not asked about: these keep their place in the queue
+            queued.requeue(db, [p for i in new if (p := (i.source, i.key)) not in over])
+            again = recheck(db, s, model, prof, known, s.judge_cap - sorted_["asked"], first)
         one_per_statue(db, s, model, sorted_, not sample)
         if sorted_["picks"] or sorted_["rest"]:
             result = deliver(db, s, sorted_, notify_on)
@@ -964,7 +982,7 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
                 # What was mailed, hidden or already known is done with; what is held is not.
                 seen.commit(db, name, [k for k in keys if k not in held.get(name, set())])
         if not sample:
-            db.put(HELD, held_notes(db, sorted_, dropped))
+            db.put(HELD, held_notes(db, sorted_, dropped, behind))
         log.info("sweep %s: %s, model calls %s", run_id, result, model.usage.calls)
         # A sweep that read no shop says so, once until one works; a quiet run says nothing.
         runs.finish(db, run_id, alerts=result, common=s.common if notify_on else None, noun="sweep")

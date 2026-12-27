@@ -50,6 +50,11 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
 - **Nothing unjudged is shown.** A listing has a page, a place on New and a place in the mail
   only once the model has answered and did not drop it. A listing the model did not answer for
   is not marked seen; a keyword hit hides a listing before any model call.
+- **A sweep takes up a bounded part of what waits.** `queued.py` reads at most `OKIMONO_JUDGE_CAP`
+  waiting listings and as many renamed ones per shop, besides those on the page read, the longest
+  waiting first. One taken up and not settled goes to the back (`listings.queued`); one over the
+  cap keeps its place. When more wait than the cap covers, those waiting `queued.LONG_DAYS` get up
+  to half of the calls before what matches the likes. The Runs page counts the ones not taken up.
 - **What Luke owns, paid and likes is not in this repository.** It is loaded into the database
   (`python -m okimono load`, or the Runs page). Tests use made-up records only.
 - **A rating is Luke's, and only of what is shown.** `votes` holds one per listing: good, or
