@@ -93,10 +93,10 @@ def push_test(db: DB, s: config.Settings) -> int:
     """0 when every phone took the alert, or none is registered."""
     with db.tx() as c:
         c.executescript(push.SCHEMA)  # the table the phone's first registration would make
-    if not db.all("SELECT 1 FROM fk_devices LIMIT 1"):
+    results = push.test(db, s.common)
+    if not results and not db.all("SELECT 1 FROM fk_devices LIMIT 1"):
         print("No devices registered.")
         return 0
-    results = push.test(db, s.common)
     print(push.report(results))
     return 0 if results and all(r.status == 200 for r in results) else 1
 
