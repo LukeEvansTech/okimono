@@ -63,7 +63,8 @@ def unjudged(db: DB, source: str, showing: set[str], most: int) -> list[collect.
 
 def longest(rows: list[dict], cap: int) -> list[tuple[str, str]]:
     """The (shop, key) pairs to ask about first, the longest waiting first. None while ``cap``
-    covers every row; over it, those that waited ``LONG_DAYS``, for up to half of the calls."""
+    covers every row; over it, those that waited ``LONG_DAYS``, for up to half of the calls
+    (rounded up, so the only one at a cap of 1)."""
     if len(rows) <= cap:
         return []
     due = (runs.parse(runs.now()) - dt.timedelta(days=LONG_DAYS)).strftime(runs.FORMAT)

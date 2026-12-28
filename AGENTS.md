@@ -54,7 +54,8 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
   waiting listings and as many renamed ones per shop, besides those on the page read, the longest
   waiting first. One taken up and not settled goes to the back (`listings.queued`); one over the
   cap keeps its place. When more wait than the cap covers, those waiting `queued.LONG_DAYS` get up
-  to half of the calls before what matches the likes. The Runs page counts the ones not taken up.
+  to half of the calls (rounded up) before what matches the likes. The Runs page counts the waiting
+  listings not taken up, but not the renamed ones.
 - **What Luke owns, paid and likes is not in this repository.** It is loaded into the database
   (`python -m okimono load`, or the Runs page). Tests use made-up records only.
 - **A rating is Luke's, and only of what is shown.** `votes` holds one per listing: good, or

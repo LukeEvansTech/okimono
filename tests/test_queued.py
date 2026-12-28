@@ -178,3 +178,24 @@ def test_a_listing_held_for_its_full_name_goes_to_the_back(days):
         sweep_(["1"], 1)
     assert state["asked"] == ["Monsters Dragon", *names(11, 12, 13)]
     assert queued.unseen(db, "Shop") == 1
+
+
+def test_listings_that_waited_long_leave_half_of_the_calls_to_what_matches_the_likes(days):
+    _, state, sweep_ = days
+    sweep_(["1", *map(str, range(10, 20))], 2)
+    state["day"] += 30
+    liked = [item(f"n{n}", f"Monsters Dragon {n}") for n in range(3)]
+    asked = sweep_(["1", *liked], 4)
+    assert asked == [*names(12, 13), "Monsters Dragon 0", "Monsters Dragon 1"]
+
+
+def test_renamed_listings_with_no_answer_do_not_keep_those_behind_them_waiting(days):
+    db, state, sweep_ = days
+    keys = [f"r{n}" for n in range(5)]
+    sweep_(["1", *keys], 80)
+    assert sweep_(["1", *(item(k, f"New name {k}") for k in keys)], 0) == []
+    assert [i.key for i in queued.unjudged(db, "Shop", {"1"}, 2)] == keys[:2]  # no more are read
+    state["model"] = dict.fromkeys(["New name r0", "New name r1"])
+    assert sweep_(["1"], 2) == ["New name r0", "New name r1"]
+    assert sweep_(["1"], 2) == ["New name r2", "New name r3"]
+    assert sweep_(["1"], 2) == ["New name r4", "New name r0"]
