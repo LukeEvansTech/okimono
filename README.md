@@ -48,6 +48,9 @@ The pages answer only to the host of `OKIMONO_PUBLIC_URL`, the names in `OKIMONO
 (comma-separated) and localhost; with neither set any host is answered and a warning is logged.
 `/health` and `/metrics` answer under any host. A write a browser says came from another site is
 refused; a request with no browser headers (the phone app, a script) is not.
+`OKIMONO_JUDGE_CAP` (80) is the most new listings one sweep judges. It is also the most waiting
+listings a sweep takes up again from each shop's earlier reads, and the most renamed ones; the
+rest wait for the next sweeps, the longest waiting first.
 Without `OKIMONO_LLM_URL` nothing is judged, so nothing is shown. The shops without a product feed
 need the `obscura` binary on `PATH`.
 The "New for you" alert also goes to the phone app through Apple's push service once

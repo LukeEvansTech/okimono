@@ -14,7 +14,9 @@ class Settings:
     common: Common
     # One sweep a day; the mail goes out at the end of a sweep that found something to show.
     schedule: str
-    # Most new listings judged in one sweep; the rest stay new for the next one.
+    # Most new listings judged in one sweep; the rest stay new for the next one. Also the most
+    # stored listings, of those a shop no longer shows, that a sweep takes up again per shop:
+    # so many still owed a verdict or a mail, and so many renamed.
     judge_cap: int
     # Most "same statue?" questions the model is asked in one sweep or one `twins` run.
     twin_cap: int
