@@ -72,7 +72,7 @@ def longest(rows: list[dict], cap: int) -> list[tuple[str, str]]:
         for r in rows
         if not r["dropped"] and (since := r["queued"] or r["first_seen"]) <= due
     )
-    return [(source, key) for *_, source, key in late[: (max(0, cap) + 1) // 2]]
+    return [row[-2:] for row in late[: (max(0, cap) + 1) // 2]]
 
 
 def place(first: Sequence[tuple[str, str]], i: collect.Item) -> int:
