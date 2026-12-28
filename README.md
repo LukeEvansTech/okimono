@@ -22,6 +22,12 @@ My statue and garage-kit collection, and a daily watch for new listings I might 
   hidden by a later photo check. Restoring keeps only the original approved cover photo.
 - **Likes**: the characters I collect per franchise and the ones I never want, edited in the app.
 
+Each person turns the daily email on or off with "Opt in to newsletter" on the Settings page, here or in the
+phone app. It goes to the address they sign in with. The gateway must send their account in
+`X-Signed-In-Account` and that address in `X-Signed-In-Email`, and drop any copy the caller sent.
+The owner of `OKIMONO_MAIL_TO` starts with it on, and anybody else with it off.
+With that setting empty, the email goes only to people who opted in.
+
 Nothing sexualised is shown or mailed. Shops label some of it, so a keyword list hides those
 before any model call; the model judges the rest from the photo and the title, and a listing it
 did not answer for is held back until it does.
