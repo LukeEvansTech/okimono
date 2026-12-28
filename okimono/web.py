@@ -398,8 +398,14 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     )
 
     pages.notifications_page(app, tpl, db=db)
-    # The owner of OKIMONO_MAIL_TO starts opted in to the email, anybody else opted out.
-    people.mount(app, tpl, db=db, common=s.common, context=lambda _request: base("settings"))
+    people.mount(
+        app,
+        tpl,
+        db=db,
+        common=s.common,
+        default=True,  # everybody gets the mail until they turn it off
+        context=lambda _request: base("settings"),
+    )
 
     @app.get("/log")
     def old_log(request: Request):
