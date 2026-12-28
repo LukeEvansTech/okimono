@@ -11,7 +11,7 @@ from urllib.parse import quote
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from fieldkit import design, guard, images, metrics, pages, runs, scheduler, verdict
+from fieldkit import design, guard, images, metrics, pages, people, runs, scheduler, verdict
 from fieldkit.db import DB
 
 from . import collection, phone, profile, sweep, views, votes
@@ -31,6 +31,7 @@ TABS = [
     ("profile", "Likes", "/profile"),
     ("runs", "Runs", "/runs"),
     ("notifications", "Notifications", "/notifications"),
+    ("settings", "Settings", "/settings"),
 ]
 
 
@@ -397,6 +398,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     )
 
     pages.notifications_page(app, tpl, db=db)
+    # The owner of OKIMONO_MAIL_TO starts opted in to the email, anybody else opted out.
+    people.mount(app, tpl, db=db, common=s.common, context=lambda _request: base("settings"))
 
     @app.get("/log")
     def old_log(request: Request):

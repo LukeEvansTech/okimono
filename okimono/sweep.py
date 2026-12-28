@@ -20,13 +20,13 @@ from pathlib import Path
 from typing import Sequence
 from zoneinfo import ZoneInfo
 
-from fieldkit import collect, design, images, mail, notify, runs, seen, verdict
+from fieldkit import collect, design, images, mail, notify, people, runs, seen, verdict
 from fieldkit.db import DB
 from fieldkit.llm import LLM
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from PIL import Image, ImageChops
 
-from . import judge, profile, queued, sources, twins, votes
+from . import alert, judge, profile, queued, sources, twins, votes
 from .config import Settings
 from .names import checked_names, name_check, stored_item
 
@@ -605,7 +605,8 @@ def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
 
 
 def deliver(db: DB, s: Settings, sorted_: dict, send: bool) -> str:
-    """Mail the picks and the rest; 'sent', 'off' or 'failed: <reason>'."""
+    """Mail the picks and the rest; 'sent', 'off', ``people.NOBODY`` when only the alert was
+    wanted, or 'failed: <reason>'."""
     c = s.common
     prof = profile.load(db)
 
@@ -651,22 +652,30 @@ def deliver(db: DB, s: Settings, sorted_: dict, send: bool) -> str:
     owned = list(dict.fromkeys(m["id"] for r in picks + rest for m in r["shops"]))
     saved = {"subject": subject, "html": web, "ids": owned}
     db.put(LAST_MAIL, saved | {"at": runs.now(), "sent": False})
-    if not send or not c.mail_on:
+    if not send or not people.ready(c):
         return "off"
-    result = mail.send(
-        c.smtp_host,
-        c.smtp_port,
-        c.mail_from,
-        c.mail_to,
-        subject,
-        html,
-        text,
-        photos,
-        "Okimono",
-    )
-    notify.keep(db, subject, "", result, link=c.link("/"), common=c)
-    if result == "sent":
-        db.put(LAST_MAIL, saved | {"at": runs.now(), "sent": True})
+    result = people.NOBODY
+    to = people.addressed(db, c)  # whoever opted in, as of now
+    if to.mail_on:
+        result = mail.send(
+            c.smtp_host,
+            c.smtp_port,
+            c.mail_from,
+            to.mail_to,
+            subject,
+            html,
+            text,
+            photos,
+            "Okimono",
+        )
+        notify.keep(db, subject, "", result, link=c.link("/"), common=c)
+    elif picks:
+        pushed = alert.send(db, c, picks)
+        reached = getattr(pushed, "took", False)  # a phone has it, whatever the channels said
+        if pushed.startswith("failed") and not reached:
+            return pushed  # it was all there was to send, so the listings stay new
+    if result in ("sent", people.NOBODY):
+        db.put(LAST_MAIL, saved | {"at": runs.now(), "sent": result == "sent"})
         stamp = runs.now()
         for listing_id in owned:
             m = db.one("SELECT source, key FROM listings WHERE id = ?", listing_id)
@@ -678,35 +687,14 @@ def deliver(db: DB, s: Settings, sorted_: dict, send: bool) -> str:
             db.run(
                 "UPDATE listings SET mailed = ? WHERE id = ? AND mailed IS NULL", stamp, listing_id
             )
-        if picks:
-            path = c.link(f"/listing/{picks[0]['id']}")
-            first, more = picks[0], len(picks) - 1
-            title, body, button = notify.compose(
-                "New for you",
-                first["name"],
-                [first["price"], first["source"], f"{more} more" if more else ""],
-                "listing",
-            )
-            # One call: the channels, then the phones (off unless APNS_* is set), then the
-            # history. The answer is the channels' alone, so the mail and the run read as before.
-            pushed = notify.send(
-                c.apprise_urls,
-                title,
-                body,
-                path,
-                button,
-                db=db,
-                common=c,
-                open=f"listings/{first['id']}",
-                collapse=f"listing-{first['id']}",
-            )
-            log.info("alert: %s", pushed)
+        if picks and result == "sent":
+            alert.send(db, c, picks)
     return result
 
 
 def heartbeat(db: DB, s: Settings) -> str:
     """On a Monday with nothing to show, one short mail a week says the watch still runs."""
-    c = s.common
+    c = people.addressed(db, s.common)
     day = today(c.timezone)
     week = f"{day.isocalendar().year}-{day.isocalendar().week}"
     if not c.mail_on or day.weekday() != 0 or db.get(HEARTBEAT, "") == week:
@@ -847,7 +835,7 @@ def _backlog(db: DB, s: Settings, cap: int, notify_on: bool) -> str:
         picks = twins.settle(db, owed)
         sorted_ = {"picks": picks, "rest": [], "notes": [note]}
         mails.append(deliver(db, s, sorted_, notify_on))
-        if mails[-1] != "sent":
+        if mails[-1] not in ("sent", people.NOBODY):
             break
     out = f"backlog: {answered} judged, {left} left, mail {', '.join(mails) or 'none'}"
     if held:
@@ -978,7 +966,9 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
                 # of it is news.
                 stored = db.all("SELECT key FROM listings WHERE source = ?", name)
                 seen.commit(db, name, keys + [r["key"] for r in stored])
-            elif result in ("sent", "nothing new") or result.startswith("failed: the model"):
+            elif result in ("sent", "nothing new", people.NOBODY) or result.startswith(
+                "failed: the model"
+            ):
                 # What was mailed, hidden or already known is done with; what is held is not.
                 seen.commit(db, name, [k for k in keys if k not in held.get(name, set())])
         if not sample:

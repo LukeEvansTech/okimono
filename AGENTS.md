@@ -30,7 +30,8 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
 ## Review rules
 
 - **Mark sent only after the send succeeded.** `seen.commit` runs after `deliver` returned
-  `sent`, and only for what that sweep read.
+  `sent`, and only for what that sweep read. When nobody has opted in to the email
+  (`people.NOBODY`), it runs unless the phone alert was tried and reached nobody.
 - **A failed fetch is not an empty one.** A source that failed is recorded in `run_sources` and
   skipped; nothing is retired or marked on a failed read.
 - **A sweep that read nothing is not a success.** `/metrics` counts a run only when it read

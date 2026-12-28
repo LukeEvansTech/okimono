@@ -19,7 +19,7 @@ import os
 import sys
 from pathlib import Path
 
-from fieldkit import logs, push
+from fieldkit import logs, people, push
 from fieldkit.db import DB
 
 from . import collection, config, profile, sweep, views
@@ -102,14 +102,14 @@ def push_test(db: DB, s: config.Settings) -> int:
 
 
 def resend(db: DB, s: config.Settings) -> int:
-    """The last mail again, in today's layout, to the usual address, its subject marked
+    """The last mail again, in today's layout, to whoever gets it now, its subject marked
     "(resent)": its listings as Today shows them (one per statue, none rated bad). It writes
     nothing: no run, no listing marked mailed, no new last mail, no alert, no history line.
     0 when the mail server took it."""
     m = db.get(sweep.LAST_MAIL, None)
     cards = views.last_mail_cards(db)
     picks, rest = cards["picks"], cards["other"]
-    c = s.common
+    c = people.addressed(db, s.common)
     if not m or not picks + rest:
         print("No mail to resend.")
         return 1

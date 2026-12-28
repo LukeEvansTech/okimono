@@ -246,7 +246,7 @@ def test_the_answer_is_the_channels_alone(env, monkeypatch, caplog):
     s, db, state, alerts, client = setup(env, monkeypatch, channels="failed: refused")
     apple = apple_answers(monkeypatch)
     client.put(f"/api/v1/devices/{TOKEN}", json={"environment": "production"})
-    with caplog.at_level("INFO", logger="okimono.sweep"):
+    with caplog.at_level("INFO", logger="okimono"):
         a_pick(s, db, state)
     assert len(alerts) == 1 and len(apple.requests) == 1
     assert "alert: failed: refused" in caplog.text
@@ -276,7 +276,7 @@ def test_with_apns_unset_nothing_reaches_apple_and_pushover_is_unchanged(env, mo
 
 @pytest.mark.parametrize("how", ["raises", "refused", "unreachable"])
 def test_a_failed_push_never_fails_the_sweep_or_the_mail(env, monkeypatch, caplog, how):
-    caplog.set_level("INFO", logger="okimono.sweep")
+    caplog.set_level("INFO", logger="okimono")
     s, db, state, alerts, client = setup(env, monkeypatch)
     client.put(f"/api/v1/devices/{TOKEN}", json={"environment": "production"})
     if how == "raises":
