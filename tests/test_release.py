@@ -288,3 +288,35 @@ def test_a_tag_named_like_the_release_branch_is_not_read_for_it(tmp_path):
     assert done.returncode == 0, done.stderr
     parent = repos.git("cluster.git", "rev-parse", f"refs/heads/{RELEASE_BRANCH}^")
     assert parent == repos.cluster_main
+
+
+def test_retry_reuses_only_the_expected_pin(tmp_path):
+    repos = Checkouts(tmp_path)
+    first = repos.release(built=repos.main)
+    assert first.returncode == 0, first.stderr
+    pushed = repos.refs("cluster")
+    repos.asked.unlink()
+    repos.body.unlink()
+    again = repos.release(built=repos.main)
+    assert again.returncode == 0, again.stderr
+    assert repos.refs("cluster") == pushed
+    assert "pr create" in repos.asked.read_text(encoding="utf-8")
+
+
+def test_retry_rejects_unrelated_edits_before_pushing(tmp_path):
+    for name in ("other.yaml", MANIFEST):
+        folder = tmp_path / Path(name).stem
+        folder.mkdir()
+        repos = Checkouts(folder)
+        target = folder / "cluster" / name
+        with target.open("a", encoding="utf-8") as stream:
+            stream.write("unrelated: true\n")
+        repos.git("cluster", "add", name)
+        repos.commit("cluster", "unrelated change")
+        repos.git("cluster", "push", "origin", f"HEAD:refs/heads/{RELEASE_BRANCH}")
+        before = repos.refs("cluster")
+        done = repos.release(built=repos.main)
+        assert done.returncode != 0
+        assert "other than the expected image pin" in done.stderr
+        assert repos.refs("cluster") == before
+        assert "pr create" not in repos.asked.read_text(encoding="utf-8")
