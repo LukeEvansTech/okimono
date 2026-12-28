@@ -153,13 +153,19 @@ cleanup() {
 	rm -rf "$work"
 }
 trap cleanup EXIT
-# A run that pushed the branch and then failed left it there: carry on from it.
-base=refs/remotes/origin/main
+# Build the expected tree from main, never from the contents of a retry branch.
+main="$(git -C "$cluster" rev-parse refs/remotes/origin/main)"
+base="$main"
+retry=""
 if git -C "$cluster" ls-remote --exit-code --heads origin "refs/heads/$branch" >/dev/null 2>&1; then
 	git -C "$cluster" fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch"
-	base="refs/remotes/origin/$branch"
+	retry="$(git -C "$cluster" rev-parse "refs/remotes/origin/$branch")"
+	base="$(git -C "$cluster" merge-base "$main" "$retry")"
+	if ! git -C "$cluster" diff --quiet "$base" "$main" -- "$manifest"; then
+		echo "$manifest changed on main since $branch was created: review the branch" >&2
+		exit 1
+	fi
 fi
-# Detached: a local branch of that name, and any work on it, is left as it is.
 git -C "$cluster" worktree add --quiet --detach "$work/cluster" "$base"
 python3 - "$work/cluster/$manifest" "$pin" "$image" <<'PY'
 import re
@@ -173,11 +179,24 @@ if count != 1:
     sys.exit(f"no image tag line to change in {path}")
 open(path, "w", encoding="utf-8").write(new)
 PY
-if ! git -C "$work/cluster" diff --quiet -- "$manifest"; then
+git -C "$work/cluster" add -- "$manifest"
+expected="$(git -C "$work/cluster" write-tree)"
+if [[ -n "$retry" && "$retry" != "$base" ]]; then
+	# An interrupted run may have pushed the pin before opening its pull request.
+	if [[ "$(git -C "$cluster" rev-parse "$retry^{tree}")" != "$expected" ]]; then
+		echo "$branch contains changes other than the expected image pin" >&2
+		exit 1
+	fi
+	git -C "$work/cluster" switch --quiet --detach "$retry"
+else
 	git -C "$work/cluster" commit --quiet -m "feat($app): $version" -- "$manifest"
 fi
-git -C "$work/cluster" push --quiet origin "HEAD:refs/heads/$branch"
 head="$(git -C "$work/cluster" rev-parse HEAD)"
+if [[ "$(git -C "$cluster" rev-parse "$head^{tree}")" != "$expected" ]]; then
+	echo "release commit differs from the expected image pin" >&2
+	exit 1
+fi
+git -C "$work/cluster" push --quiet origin "$head:refs/heads/$branch"
 
 cat >"$work/body.md" <<BODY
 ## Summary
