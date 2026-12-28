@@ -25,8 +25,9 @@ My statue and garage-kit collection, and a daily watch for new listings I might 
 Each person turns the daily email on or off with "Opt in to newsletter" on the Settings page, here or in the
 phone app. It goes to the address they sign in with. The gateway must send their account in
 `X-Signed-In-Account` and that address in `X-Signed-In-Email`, and drop any copy the caller sent.
-The owner of `OKIMONO_MAIL_TO` starts with it on, and anybody else with it off.
-With that setting empty, the email goes only to people who opted in.
+Everybody starts with it on, from the first time they open the app. An address in `OKIMONO_MAIL_TO` gets
+the email even before its owner opens it.
+With that setting empty, the email goes to whoever has it on.
 
 Nothing sexualised is shown or mailed. Shops label some of it, so a keyword list hides those
 before any model call; the model judges the rest from the photo and the title, and a listing it
