@@ -15,7 +15,7 @@ from fieldkit.db import DB
 from fieldkit.llm import LLM
 from pydantic import Base64Bytes, BaseModel, Field
 
-from . import collection, profile, sweep, views, votes
+from . import accounts, collection, profile, sweep, views, votes
 from .config import Settings
 
 READING = "Reading the shop's page for more photos and what it says."
@@ -139,6 +139,7 @@ def mount(  # pylint: disable=too-many-locals
         next_run=lambda: scheduler.next_time(s.schedule, s.common.timezone),
         delivered=delivered,
         common=s.common,
+        device_account=accounts.signed_in if s.require_account else None,
     )
 
     @app.get("/api/v1/new")

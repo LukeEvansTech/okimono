@@ -75,5 +75,30 @@ default 8080.
 Okimono has no login. When listening beyond loopback, require a gateway that signs users in
 and block direct access to the app port. This also applies when publishing the container port.
 
+### Phones by account
+
+By default a registered phone belongs to nobody, and any account sent with it is ignored.
+`APNS_REQUIRE_ACCOUNT=true` assigns each phone to the account in `X-Signed-In-Account` and
+refuses a registration without exactly one valid value. Turn it on only when a trusted gateway is
+the only way to reach the app, removes any `X-Signed-In-Account` the caller sent and sets it to
+the verified `sub` of the sign-in. Anybody who can reach the app directly can claim any account.
+
+To remove a person's phones, withdraw their access at the gateway first: a phone that can still
+sign in registers again. Then run this, which works after the access is gone:
+
+```sh
+python -m okimono push-forget-account -- ACCOUNT
+```
+
+ACCOUNT is the exact `sub`, capitals included; keep the `--`, as one can start with a dash. It
+prints only how many phones it removed and can be repeated. If it says `removed 0` when you
+expected a phone, check the spelling. Signing out does not run it.
+
+Phones registered before the setting was on have no account, so this command does not find them.
+Each gets one when it next registers, on opening the app; remove any other with
+`push-forget DEVICE`, using the characters `push-test` shows.
+
+### Dependencies
+
 After `uv pip compile requirements.in -o requirements.txt`, put the fieldkit tag back in
 `requirements.txt`: the compiler writes the commit, and a commit is never offered an update.
