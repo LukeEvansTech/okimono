@@ -10,6 +10,8 @@ from pathlib import Path
 from fieldkit import llm_cache, runs, seen
 from fieldkit.db import DB, add_column
 
+from . import twins
+
 # Luke's own rating of a listing, 'good' or 'bad' (NULL once cleared); reasons is a JSON list
 # of votes.REASONS keys, empty unless bad. Kept by the listing shown when it was rated. rev
 # counts its changes (fieldkit.verdict), a new row starting from the clock.
@@ -91,12 +93,13 @@ CREATE TABLE IF NOT EXISTS collection (
 
 
 def migrate(c: sqlite3.Connection) -> None:
-    """Columns added after the first release go here, one ``add_column`` each."""
+    """Columns added after the first release go here, one ``add_column`` each. All of it is
+    kept or none: a start cut short is taken up whole by the next one."""
+    if not c.in_transaction:
+        c.execute("BEGIN IMMEDIATE")
     # votes from before it had rev: rating could not be NULL there, so the table is made
     # again and every row carried over as it was, its rev starting from when it was rated.
     if "rev" not in [r[1] for r in c.execute("PRAGMA table_info(votes)")]:
-        if not c.in_transaction:
-            c.execute("BEGIN IMMEDIATE")  # all of it or none: a table renamed and not remade
         c.execute("ALTER TABLE votes RENAME TO votes_before_rev")
         c.execute(VOTES)
         c.execute(
@@ -111,20 +114,24 @@ def migrate(c: sqlite3.Connection) -> None:
     # alone. A head has NULL and is named by the others.
     add_column(c, "listings", "twin_of", "INTEGER")
     # When the phone first showed the listing on New (UTC); NULL until it has.
-    add_column(c, "listings", "seen", "TEXT")
+    before_links = add_column(c, "listings", "seen", "TEXT")
     # A hex difference hash of the stored photo; NULL until computed, '' for no usable photo.
     add_column(c, "listings", "photo_hash", "TEXT")
     # When the listing last went to the back of the queue for a verdict or a mail (UTC); NULL
     # for one that has waited since it was first seen.
     add_column(c, "listings", "queued", "TEXT")
     # A group made before the links were recorded: each member's pair with its head is kept,
-    # as confirmed.
-    c.execute(
-        "INSERT OR IGNORE INTO twin_links (a, b, how, photo_hash, made)"
-        " SELECT twin_of, id, 'model', '', first_seen FROM listings WHERE twin_of IS NOT NULL"
-        " AND NOT EXISTS (SELECT 1 FROM twin_links t WHERE t.a = listings.id"
-        " OR t.b = listings.id)"
-    )
+    # as confirmed. Once only, and ``seen`` marks it done: every version that adds that column
+    # records links, so in a database that has it a group with no link is what an interrupted
+    # unlink left behind.
+    if before_links:
+        c.execute(
+            "INSERT OR IGNORE INTO twin_links (a, b, how, photo_hash, made)"
+            " SELECT twin_of, id, 'model', '', first_seen FROM listings WHERE twin_of IS NOT NULL"
+            " AND NOT EXISTS (SELECT 1 FROM twin_links t WHERE t.a = listings.id"
+            " OR t.b = listings.id)"
+        )
+    twins.regroup(c)  # finishes a change of links an earlier version was stopped in
     if add_column(c, "piece_photos", "attempt", "TEXT NOT NULL DEFAULT ''"):
         # Carry over pending downloads, including a start interrupted during a fetch.
         old = c.execute("SELECT value FROM kv WHERE key = 'photo_tries'").fetchone()

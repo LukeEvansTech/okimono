@@ -104,7 +104,9 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
   answers still apply. `twin_links` records each link (the pair, 'photo' or 'model', and the fingerprint of a
   photo link) and `twin_of` is worked out from it (`regroup`): a photo link is undone when its
   picture later turns out to be a placeholder, a model link and the rest of its group are not.
-  A group made before the table existed is kept as confirmed. The sweep groups after the
+  Links and `twin_of` change in one transaction (`link`, `unlink_placeholders`), and every start
+  works `twin_of` out again. A group made before the table existed is kept as confirmed, once: when
+  the later `listings.seen` column is added. The sweep groups after the
   rechecks (see the steps at the top of `_run`), and a statue held over the mail limit keeps
   every listing unseen. A card is stood for
   by its earliest judged, undropped member.
