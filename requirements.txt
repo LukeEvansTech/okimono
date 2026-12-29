@@ -29,11 +29,11 @@ croniter==8.0.1
     # via fieldkit
 cryptography==51.0.1
     # via fieldkit
-fastapi==0.168.5
+fastapi==0.169.0
     # via
     #   -r requirements.in
     #   fieldkit
-fieldkit @ git+https://github.com/LukeEvansTech/fieldkit@v0.108.0
+fieldkit @ git+https://github.com/LukeEvansTech/fieldkit@v0.116.1
     # via -r requirements.in
 h11==0.16.0
     # via

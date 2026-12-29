@@ -12,6 +12,7 @@ import datetime as dt
 import io
 import logging
 import re
+import sqlite3
 import unicodedata
 from itertools import batched
 from typing import Callable
@@ -134,9 +135,10 @@ def head(r: dict) -> int:
     return r["twin_of"] or r["id"]
 
 
-def regroup(db: DB) -> None:
+def regroup(c: sqlite3.Connection) -> None:
     """Work ``twin_of`` out again from the links: each group is the listings joined by them,
-    and its head the earliest id. Run whenever links are added or removed."""
+    and its head the earliest id. Run whenever links are added or removed, in the transaction
+    that does it: a group must never outlive its links."""
     parent: dict[int, int] = {}
 
     def find(x: int) -> int:
@@ -146,16 +148,17 @@ def regroup(db: DB) -> None:
             x = parent[x]
         return x
 
-    for lk in db.all("SELECT a, b FROM twin_links"):
+    for lk in c.execute("SELECT a, b FROM twin_links"):
         parent[find(lk["b"])] = find(lk["a"])
     members: dict[int, list[int]] = {}
     for x in list(parent):
         members.setdefault(find(x), []).append(x)
     want = {x: min(m) for m in members.values() for x in m if x != min(m)}
-    have = {r["id"]: r["twin_of"] for r in db.all("SELECT id, twin_of FROM listings")}
-    for x, now in have.items():
-        if now != want.get(x):
-            db.run("UPDATE listings SET twin_of = ? WHERE id = ?", want.get(x), x)
+    have = {r["id"]: r["twin_of"] for r in c.execute("SELECT id, twin_of FROM listings")}
+    c.executemany(
+        "UPDATE listings SET twin_of = ? WHERE id = ?",
+        [(want.get(x), x) for x, now in have.items() if now != want.get(x)],
+    )
 
 
 def link(db: DB, one: dict, other: dict, how: str, photo_hash: str = "") -> None:
@@ -164,15 +167,14 @@ def link(db: DB, one: dict, other: dict, how: str, photo_hash: str = "") -> None
     group. A table of links rather than a mark on a listing: when a photo link is later undone,
     exactly that pair is split and the groups the other links make stay."""
     first, second = sorted((one["id"], other["id"]))
-    db.run(
-        "INSERT OR IGNORE INTO twin_links (a, b, how, photo_hash, made) VALUES (?, ?, ?, ?, ?)",
-        first,
-        second,
-        how,
-        photo_hash,
-        runs.now(),
-    )
-    regroup(db)
+    with db.tx() as c:
+        c.execute("BEGIN IMMEDIATE")
+        c.execute(
+            "INSERT OR IGNORE INTO twin_links (a, b, how, photo_hash, made)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (first, second, how, photo_hash, runs.now()),
+        )
+        regroup(c)
 
 
 def recent(db: DB, least: int = 2) -> list[dict]:
@@ -257,10 +259,11 @@ def unlink_placeholders(db: DB) -> int:
         for lk in db.all("SELECT a, b, photo_hash FROM twin_links WHERE how = 'photo'")
         if lk["photo_hash"] and len(near(db, lk["photo_hash"])) > PLACEHOLDER
     ]
-    for a, b in gone:
-        db.run("DELETE FROM twin_links WHERE a = ? AND b = ?", a, b)
     if gone:
-        regroup(db)
+        with db.tx() as c:
+            c.execute("BEGIN IMMEDIATE")
+            c.executemany("DELETE FROM twin_links WHERE a = ? AND b = ?", gone)
+            regroup(c)
     return len(gone)
 
 

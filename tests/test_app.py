@@ -1459,7 +1459,7 @@ def test_a_group_made_before_links_were_recorded_is_kept_as_confirmed(pairs):
     sweep.run(db, s)
     first = db.one("SELECT id FROM listings WHERE key = 'k'")["id"]
     db.run("UPDATE listings SET twin_of = ? WHERE key = 'f'", first)
-    db.run("DELETE FROM twin_links")
+    db.run("DROP TABLE twin_links")
     db = open_db(s.common.db_path)  # a restart: the migration keeps what was grouped
     assert [r["how"] for r in db.all("SELECT how FROM twin_links")] == ["model"]
     assert twins.unlink_placeholders(db) == 0

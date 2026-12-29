@@ -10,6 +10,8 @@ from pathlib import Path
 from fieldkit import llm_cache, runs, seen
 from fieldkit.db import DB, add_column
 
+from . import twins
+
 # Luke's own rating of a listing, 'good' or 'bad' (NULL once cleared); reasons is a JSON list
 # of votes.REASONS keys, empty unless bad. Kept by the listing shown when it was rated. rev
 # counts its changes (fieldkit.verdict), a new row starting from the clock.
@@ -23,6 +25,20 @@ CREATE TABLE IF NOT EXISTS votes (
     -- it to later.
     name TEXT NOT NULL DEFAULT '',
     rev INTEGER NOT NULL DEFAULT 0
+);
+"""
+
+TWIN_LINKS = """
+-- Each time two listings were found to be the same statue: which pair, how ('photo' or
+-- 'model') and, for a photo, the fingerprint that matched. listings.twin_of is worked out
+-- from these.
+CREATE TABLE twin_links (
+    a INTEGER NOT NULL,
+    b INTEGER NOT NULL,
+    how TEXT NOT NULL,
+    photo_hash TEXT NOT NULL DEFAULT '',
+    made TEXT NOT NULL,
+    PRIMARY KEY (a, b)
 );
 """
 
@@ -49,17 +65,6 @@ CREATE TABLE IF NOT EXISTS listings (
     photo TEXT NOT NULL DEFAULT '',
     detail TEXT NOT NULL DEFAULT '',
     UNIQUE (source, key)
-);
--- Each time two listings were found to be the same statue: which pair, how ('photo' or
--- 'model') and, for a photo, the fingerprint that matched. listings.twin_of is worked out
--- from these.
-CREATE TABLE IF NOT EXISTS twin_links (
-    a INTEGER NOT NULL,
-    b INTEGER NOT NULL,
-    how TEXT NOT NULL,
-    photo_hash TEXT NOT NULL DEFAULT '',
-    made TEXT NOT NULL,
-    PRIMARY KEY (a, b)
 );
 -- A piece's photo, kept apart from the collection so reloading the records keeps it.
 CREATE TABLE IF NOT EXISTS piece_photos (
@@ -91,12 +96,13 @@ CREATE TABLE IF NOT EXISTS collection (
 
 
 def migrate(c: sqlite3.Connection) -> None:
-    """Columns added after the first release go here, one ``add_column`` each."""
+    """Columns added after the first release go here, one ``add_column`` each. All of it is
+    kept or none: a start cut short is taken up whole by the next one."""
+    if not c.in_transaction:
+        c.execute("BEGIN IMMEDIATE")
     # votes from before it had rev: rating could not be NULL there, so the table is made
     # again and every row carried over as it was, its rev starting from when it was rated.
     if "rev" not in [r[1] for r in c.execute("PRAGMA table_info(votes)")]:
-        if not c.in_transaction:
-            c.execute("BEGIN IMMEDIATE")  # all of it or none: a table renamed and not remade
         c.execute("ALTER TABLE votes RENAME TO votes_before_rev")
         c.execute(VOTES)
         c.execute(
@@ -117,14 +123,15 @@ def migrate(c: sqlite3.Connection) -> None:
     # When the listing last went to the back of the queue for a verdict or a mail (UTC); NULL
     # for one that has waited since it was first seen.
     add_column(c, "listings", "queued", "TEXT")
-    # A group made before the links were recorded: each member's pair with its head is kept,
-    # as confirmed.
-    c.execute(
-        "INSERT OR IGNORE INTO twin_links (a, b, how, photo_hash, made)"
-        " SELECT twin_of, id, 'model', '', first_seen FROM listings WHERE twin_of IS NOT NULL"
-        " AND NOT EXISTS (SELECT 1 FROM twin_links t WHERE t.a = listings.id"
-        " OR t.b = listings.id)"
-    )
+    # The table itself marks the conversion. Create and fill it in the same transaction:
+    # an empty table can mean the last photo link was removed before regrouping.
+    if c.execute("PRAGMA table_info(twin_links)").fetchone() is None:
+        c.execute(TWIN_LINKS)
+        c.execute(
+            "INSERT INTO twin_links (a, b, how, photo_hash, made)"
+            " SELECT twin_of, id, 'model', '', first_seen FROM listings WHERE twin_of IS NOT NULL"
+        )
+    twins.regroup(c)  # finishes a change of links an earlier version was stopped in
     if add_column(c, "piece_photos", "attempt", "TEXT NOT NULL DEFAULT ''"):
         # Carry over pending downloads, including a start interrupted during a fetch.
         old = c.execute("SELECT value FROM kv WHERE key = 'photo_tries'").fetchone()
