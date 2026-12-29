@@ -675,18 +675,9 @@ def deliver(db: DB, s: Settings, sorted_: dict, send: bool) -> str:
         if pushed.startswith("failed") and not reached:
             return pushed  # it was all there was to send, so the listings stay new
     if result in ("sent", people.NOBODY):
-        db.put(LAST_MAIL, saved | {"at": runs.now(), "sent": result == "sent"})
         stamp = runs.now()
-        for listing_id in owned:
-            m = db.one("SELECT source, key FROM listings WHERE id = ?", listing_id)
-            # It went, so it is not news again, though it was held or its own shop was not read.
-            # A shop not read for the first time yet keeps its baseline to come.
-            if seen.baselined(db, m["source"]):
-                seen.commit(db, m["source"], [m["key"]])
-            # A shop of the statue mailed before keeps the date it was first mailed.
-            db.run(
-                "UPDATE listings SET mailed = ? WHERE id = ? AND mailed IS NULL", stamp, listing_id
-            )
+        went = saved | {"at": stamp, "sent": result == "sent"}
+        queued.announced(db, owned, stamp, (LAST_MAIL, went))
         if picks and result == "sent":
             alert.send(db, c, picks)
     return result

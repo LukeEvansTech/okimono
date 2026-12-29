@@ -9,6 +9,8 @@ waiting.
 from __future__ import annotations
 
 import datetime as dt
+import json
+from itertools import batched
 from typing import Iterable, Sequence
 
 from fieldkit import collect, runs
@@ -18,6 +20,8 @@ from .names import stored_item
 
 # A listing that has waited this long is asked about before what matches the likes.
 LONG_DAYS = 7
+# Ids named in one statement: SQLite may allow as few as 999 parameters.
+GROUP = 500
 
 
 def _first(rows: Iterable, showing: set[str], most: int) -> list[collect.Item]:
@@ -89,4 +93,31 @@ def requeue(db: DB, pairs: Iterable[tuple[str, str]]) -> None:
         c.executemany(
             "UPDATE listings SET queued = ? WHERE source = ? AND key = ?",
             [(stamp, source, key) for source, key in pairs],
+        )
+
+
+def announced(db: DB, ids: Sequence[int], stamp: str, record: tuple[str, dict]) -> None:
+    """Take the listings a mail carried off the queue, and keep ``record`` (the mail, by its
+    ``kv`` key), all in one transaction: a stop in between marks none of them."""
+    with db.tx() as c:
+        c.execute("BEGIN IMMEDIATE")
+        for group in batched(ids, GROUP):
+            marks = ",".join("?" * len(group))
+            # It went, so it is not news again, though it was held or its own shop was not read.
+            # A shop not read for the first time yet keeps its baseline to come.
+            c.execute(
+                "INSERT OR IGNORE INTO seen (source, key, first_seen)"
+                " SELECT l.source, l.key, ? FROM listings l"
+                f" JOIN seen_sources b ON b.source = l.source WHERE l.id IN ({marks})",
+                (stamp, *group),
+            )
+            # A shop of the statue mailed before keeps the date it was first mailed.
+            c.execute(
+                f"UPDATE listings SET mailed = ? WHERE mailed IS NULL AND id IN ({marks})",
+                (stamp, *group),
+            )
+        c.execute(
+            "INSERT INTO kv (key, value) VALUES (?, ?)"
+            " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (record[0], json.dumps(record[1])),
         )
