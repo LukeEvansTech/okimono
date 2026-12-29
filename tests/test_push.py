@@ -351,6 +351,87 @@ def test_push_forget_requires_one_match(env, capsys):
     assert [p["device"] for p in push.phones(db)] == ["aaaaaaaa", "aaaaaaaa"]
 
 
+def enrol(client, token, *claimed):
+    """The answer to a registration with the account header once per ``claimed``. The address and
+    the body name somebody else each time: neither may decide whose phone it is."""
+    headers = [(b"x-signed-in-account", c.encode()) for c in claimed]
+    return client.put(
+        f"/api/v1/devices/{token}",
+        json={"environment": "production", "account": "body"},
+        headers=[*headers, (b"x-signed-in-email", b"email@example.com")],
+    ).status_code
+
+
+def owners(db):
+    """Each phone's account, by the first character of its token."""
+    push.phones(db)  # makes the table a refused registration does not
+    return {r["token"][0]: r["account"] for r in db.all("SELECT token, account FROM fk_devices")}
+
+
+@pytest.mark.parametrize("flag", [None, "false"])
+def test_accounts_are_ignored_unless_required(env, monkeypatch, flag):
+    if flag:
+        monkeypatch.setenv("APNS_REQUIRE_ACCOUNT", flag)
+    _, db, _, _, client = setup(env, monkeypatch)
+    assert enrol(client, "a" * 64) == enrol(client, "b" * 64, "kim") == 204
+    assert enrol(client, "c" * 64, "kim", "sam") == 204
+    assert owners(db) == {"a": None, "b": None, "c": None}
+    push.register(db, "a" * 64, "production", account="original")
+    assert enrol(client, "a" * 64, "other") == 204
+    assert owners(db)["a"] == "original"
+
+
+@pytest.mark.parametrize(
+    "claimed",
+    [(), ("",), (" ",), ("kim sam",), ("kim\t",), ("kim,sam",), ("kim", "sam"), ("kim", "kim")]
+    + [("kím",), ("kim\x7f",), ("k" * 256,)],
+)
+def test_a_required_account_must_be_one_exact_value(env, monkeypatch, claimed):
+    monkeypatch.setenv("APNS_REQUIRE_ACCOUNT", "true")
+    _, db, _, _, client = setup(env, monkeypatch)
+    assert enrol(client, TOKEN, *claimed) == 403
+    assert owners(db) == {}
+
+
+def test_push_forget_account_removes_only_that_accounts_phones(env, monkeypatch, capsys):
+    monkeypatch.setenv("APNS_REQUIRE_ACCOUNT", "true")
+    _, db, _, _, client = setup(env, monkeypatch)
+    push.register(db, "a" * 64, "production")  # from before accounts were required
+    for token, account in (("b", "Kim"), ("c", "Kim"), ("d", "kim"), ("b", "-kim")):
+        assert enrol(client, token * 64, account) == 204
+    assert owners(db) == {"a": None, "b": "-kim", "c": "Kim", "d": "kim"}
+
+    def forget(account):
+        assert cli.main(["push-forget-account", "--", account]) == 0
+        return capsys.readouterr().out.strip()
+
+    assert forget("Kim") == "removed 1"
+    assert forget("Kim") == "removed 0"
+    assert owners(db) == {"a": None, "b": "-kim", "d": "kim"}
+    assert forget("-kim") == "removed 1"
+    assert enrol(client, "a" * 64, "kim") == 204  # opened again, so it has an account now
+    assert forget("kim") == "removed 2"
+    subject = "id|" + "x" * 252
+    assert enrol(client, TOKEN, subject) == 204
+    assert enrol(client, TOKEN, "wrong", "other") == 403
+    assert forget(subject) == "removed 1"
+    assert owners(db) == {}
+
+
+@pytest.mark.parametrize(
+    "given",
+    [[], ["--"], ["--", ""], ["--", " "], ["--", "kim,sam"], ["--", "kim sam"]]
+    + [["--", "kim", "sam"], ["-kim"], ["-hkim"], ["--kim=sam"], ["kim", "--sam"]],
+)
+def test_push_forget_account_never_repeats_what_it_refused(env, monkeypatch, capsys, given):
+    _, db, _, _, _ = setup(env, monkeypatch)
+    push.register(db, TOKEN, "production", account="kim")
+    assert cli.main(["push-forget-account", *given]) == 1
+    said = capsys.readouterr()
+    assert said.out.startswith("failed:") and "kim" not in said.out + said.err
+    assert owners(db) == {"a": "kim"}
+
+
 def test_the_listing_alert_fixture_is_what_the_alert_sends(env, monkeypatch):
     s, db, state, _, client = setup(env, monkeypatch)
     apple = apple_answers(monkeypatch)

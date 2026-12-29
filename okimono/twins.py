@@ -12,7 +12,9 @@ import datetime as dt
 import io
 import logging
 import re
+import sqlite3
 import unicodedata
+from itertools import batched
 from typing import Callable
 
 from fieldkit import images, runs
@@ -47,6 +49,8 @@ MAX_FAILURES = 3
 # A statue is compared with picks first seen this recently, whether or not the shop's latest
 # read still showed it: the readers see only a shop's newest products.
 RECENT_DAYS = 180
+# Ids named in one statement: SQLite may allow as few as 999 parameters.
+GROUP = 500
 
 
 def dhash(raw: bytes, side: int = 8) -> str | None:
@@ -131,9 +135,10 @@ def head(r: dict) -> int:
     return r["twin_of"] or r["id"]
 
 
-def regroup(db: DB) -> None:
+def regroup(c: sqlite3.Connection) -> None:
     """Work ``twin_of`` out again from the links: each group is the listings joined by them,
-    and its head the earliest id. Run whenever links are added or removed."""
+    and its head the earliest id. Run whenever links are added or removed, in the transaction
+    that does it: a group must never outlive its links."""
     parent: dict[int, int] = {}
 
     def find(x: int) -> int:
@@ -143,16 +148,17 @@ def regroup(db: DB) -> None:
             x = parent[x]
         return x
 
-    for lk in db.all("SELECT a, b FROM twin_links"):
+    for lk in c.execute("SELECT a, b FROM twin_links"):
         parent[find(lk["b"])] = find(lk["a"])
     members: dict[int, list[int]] = {}
     for x in list(parent):
         members.setdefault(find(x), []).append(x)
     want = {x: min(m) for m in members.values() for x in m if x != min(m)}
-    have = {r["id"]: r["twin_of"] for r in db.all("SELECT id, twin_of FROM listings")}
-    for x, now in have.items():
-        if now != want.get(x):
-            db.run("UPDATE listings SET twin_of = ? WHERE id = ?", want.get(x), x)
+    have = {r["id"]: r["twin_of"] for r in c.execute("SELECT id, twin_of FROM listings")}
+    c.executemany(
+        "UPDATE listings SET twin_of = ? WHERE id = ?",
+        [(want.get(x), x) for x, now in have.items() if now != want.get(x)],
+    )
 
 
 def link(db: DB, one: dict, other: dict, how: str, photo_hash: str = "") -> None:
@@ -161,15 +167,14 @@ def link(db: DB, one: dict, other: dict, how: str, photo_hash: str = "") -> None
     group. A table of links rather than a mark on a listing: when a photo link is later undone,
     exactly that pair is split and the groups the other links make stay."""
     first, second = sorted((one["id"], other["id"]))
-    db.run(
-        "INSERT OR IGNORE INTO twin_links (a, b, how, photo_hash, made) VALUES (?, ?, ?, ?, ?)",
-        first,
-        second,
-        how,
-        photo_hash,
-        runs.now(),
-    )
-    regroup(db)
+    with db.tx() as c:
+        c.execute("BEGIN IMMEDIATE")
+        c.execute(
+            "INSERT OR IGNORE INTO twin_links (a, b, how, photo_hash, made)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (first, second, how, photo_hash, runs.now()),
+        )
+        regroup(c)
 
 
 def recent(db: DB, least: int = 2) -> list[dict]:
@@ -254,10 +259,11 @@ def unlink_placeholders(db: DB) -> int:
         for lk in db.all("SELECT a, b, photo_hash FROM twin_links WHERE how = 'photo'")
         if lk["photo_hash"] and len(near(db, lk["photo_hash"])) > PLACEHOLDER
     ]
-    for a, b in gone:
-        db.run("DELETE FROM twin_links WHERE a = ? AND b = ?", a, b)
     if gone:
-        regroup(db)
+        with db.tx() as c:
+            c.execute("BEGIN IMMEDIATE")
+            c.executemany("DELETE FROM twin_links WHERE a = ? AND b = ?", gone)
+            regroup(c)
     return len(gone)
 
 
@@ -362,16 +368,30 @@ def settle(db: DB, picks: list[dict]) -> list[dict]:
 
 def cards(db: DB, rows: list[dict], include: Callable[[dict], bool] | None = None) -> list[dict]:
     """One card per statue: the earliest shown listing's row, with ``shops`` holding every
-    shown listing of the statue. A dropped or unjudged member is never in it."""
-    shown: dict[int, list[dict]] = {}
-    for m in db.all(
-        "SELECT * FROM listings WHERE judged IS NOT NULL AND dropped = 0 AND (twin_of IS NOT NULL"
-        " OR id IN (SELECT twin_of FROM listings WHERE twin_of IS NOT NULL)) ORDER BY id"
-    ):
-        shown.setdefault(head(m), []).append(dict(m))
+    shown listing of the statue. A dropped or unjudged member is never in it. Only the
+    statues of ``rows`` are read, all as they are at one moment."""
+    now: dict[int, dict] = {}
+    shown: dict[int, list[dict]] = {}  # of the statues more than one shop lists
+    with db.tx() as c:
+        c.execute("BEGIN")
+        for ids in batched(dict.fromkeys(r["id"] for r in rows), GROUP):
+            marks = ",".join("?" * len(ids))
+            for m in c.execute(
+                f"SELECT id, twin_of, dropped FROM listings WHERE id IN ({marks})", ids
+            ):
+                now[m["id"]] = m
+        for heads in batched(dict.fromkeys(head(m) for m in now.values()), GROUP):
+            marks = ",".join("?" * len(heads))
+            for m in c.execute(
+                f"WITH twinned AS (SELECT twin_of FROM listings WHERE twin_of IN ({marks}))"
+                " SELECT * FROM listings WHERE judged IS NOT NULL AND dropped = 0"
+                " AND (twin_of IN twinned OR id IN twinned) ORDER BY id",
+                heads,
+            ):
+                shown.setdefault(head(m), []).append(dict(m))
     out, done = [], set()
     for r in rows:
-        mine = db.one("SELECT id, twin_of, dropped FROM listings WHERE id = ?", r["id"])
+        mine = now[r["id"]]
         key = head(mine)
         if key in done:
             continue

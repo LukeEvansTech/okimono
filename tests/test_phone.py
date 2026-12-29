@@ -124,6 +124,7 @@ def seed(db):
     collection.replace(db, RECORDS)
     listing(db, 1, "Example Collectibles", "Captain Wren on deck", 3)
     listing(db, 2, "Sample Figures", "Captain Wren on deck statue", 3, twin_of=1, price="")
+    db.run("INSERT INTO twin_links (a, b, how, made) VALUES (1, 2, 'model', '2026-01-02 07:00:00')")
     listing(db, 3, "Sample Figures", "Gull with lantern", 2, photo="")
     listing(db, 4, "Example Collectibles", "Robot pilot", 1, url="javascript:alert(1)")
     listing(db, 5, "Example Collectibles", "Hidden one", 0, dropped=1)
@@ -718,7 +719,6 @@ def test_the_last_mail_is_resent_as_it_looks_now_writing_nothing(made, monkeypat
         with sqlite3.connect(path) as c:
             return list(c.iterdump())
 
-    open_db(path)  # the twin links the seed left unrecorded, as a live database has them
     before = everything()
     assert cli.main(["resend"]) == 0
     assert everything() == before

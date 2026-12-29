@@ -33,6 +33,10 @@ Nothing sexualised is shown or mailed. Shops label some of it, so a keyword list
 before any model call; the model judges the rest from the photo and the title, and a listing it
 did not answer for is held back until it does.
 
+A log line at the end of each sweep counts the reads of product feeds and single products since the
+app started, by size, and the reads stopped at the byte limit. It holds no address or content. Shops
+read as a rendered page are not in it.
+
 Built on [fieldkit](https://github.com/LukeEvansTech/fieldkit).
 
 ## Run it
@@ -70,6 +74,34 @@ default 8080.
 
 Okimono has no login. When listening beyond loopback, require a gateway that signs users in
 and block direct access to the app port. This also applies when publishing the container port.
+
+### Phones by account
+
+By default, registration ignores the account header. Turning the setting off keeps existing
+assignments, even if a phone registers again.
+`APNS_REQUIRE_ACCOUNT=true` assigns each phone to the account in `X-Signed-In-Account` and
+refuses a registration without exactly one valid value. Turn it on only when a trusted gateway is
+the only way to reach the app, removes any `X-Signed-In-Account` the caller sent and sets it to
+the verified `sub` of the sign-in. Anybody who can reach the app directly can claim any account.
+
+To remove a person's phones, withdraw access at the gateway and end existing sessions or wait
+for their tokens to expire. Otherwise a phone can register again. Run the first line and paste
+the exact `sub` at the prompt, preserving case. Then run the second line.
+
+```sh
+IFS= read -r ACCOUNT
+python -m okimono push-forget-account -- "$ACCOUNT"
+```
+
+Keep the quotes and `--` so shell punctuation and leading dashes stay literal. The command
+prints only how many phones it removed and can be repeated. If it says `removed 0` when you
+expected a phone, check the spelling. Signing out does not run it.
+
+Phones registered before the setting was on have no account, so this command does not find them.
+Each gets one when it next registers, on opening the app; remove any other with
+`push-forget DEVICE`, using the characters `push-test` shows.
+
+### Dependencies
 
 After `uv pip compile requirements.in -o requirements.txt`, put the fieldkit tag back in
 `requirements.txt`: the compiler writes the commit, and a commit is never offered an update.
