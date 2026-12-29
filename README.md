@@ -33,6 +33,10 @@ Nothing sexualised is shown or mailed. Shops label some of it, so a keyword list
 before any model call; the model judges the rest from the photo and the title, and a listing it
 did not answer for is held back until it does.
 
+A log line at the end of each sweep counts the reads of product feeds and single products since the
+app started, by size, and the reads stopped at the byte limit. It holds no address or content. Shops
+read as a rendered page are not in it.
+
 Built on [fieldkit](https://github.com/LukeEvansTech/fieldkit).
 
 ## Run it
