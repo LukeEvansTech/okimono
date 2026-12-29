@@ -218,18 +218,19 @@ def test_tries_an_earlier_version_recorded_are_counted_and_nothing_else_changes(
         ],
     )
     want = {
-        "spent": (at["spent"], "", f"try 3: {at['spent']}"),
+        "spent": (at["spent"], "", f"try 2: {at['spent']}"),
         "part": (at["part"], "", f"try 1: {at['part']}"),
         "owed": (at["owed"], "", ""),
         "had": (at["had"], "had.jpg", at["had"]),
-        "new": (at["new"], "old.jpg", f"try 3: {at['new']}"),
+        "new": (at["new"], "old.jpg", f"try 2: {at['new']}"),
         "mine": ("", "mine.jpg", ""),
     }
     for _ in range(2):  # a second start converts nothing again
         web.open_db(db.path)
         assert kept(db) == want
+        assert not db.one("SELECT 1 FROM pragma_table_info('piece_photos') WHERE name = 'attempt'")
     assert [start(), start(), start(), start()] == [
-        [at["part"], at["owed"]],
+        [at["spent"], at["part"], at["owed"], at["new"]],
         [at["part"], at["owed"]],
         [at["owed"]],
         [],
@@ -244,5 +245,6 @@ def test_tries_kept_in_one_value_before_the_column_are_counted(linked):
     db.put("photo_tries", {"S001": [LINK, "start"], "S002": [LINK, "start"]})
     web.open_db(db.path)
     assert db.get("photo_tries", None) is None
+    assert kept(db)["S001"] == (LINK, "", f"try 2: {LINK}")
+    assert start() == [LINK, LINK + "?new"]
     assert start() == [LINK + "?new"]
-    assert kept(db)["S001"] == (LINK, "", f"try 3: {LINK}")

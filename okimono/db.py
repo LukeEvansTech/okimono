@@ -42,8 +42,8 @@ CREATE TABLE twin_links (
 );
 """
 
-# What started the last try of a photo link, before the tries were counted, as a count.
-TRIED = {"load": 1, "start": 3}
+# What began the last try of a photo link, before the tries were counted, as a count.
+TRIED = {"load": 1, "start": 2}
 
 SCHEMA = runs.SCHEMA + seen.SCHEMA + llm_cache.SCHEMA + photos.SCHEMA + """
 CREATE TABLE IF NOT EXISTS listings (
@@ -127,8 +127,8 @@ def migrate(c: sqlite3.Connection) -> None:
         )
     twins.regroup(c)  # finishes a change of links an earlier version was stopped in
     # Tries of a photo link, kept in a column of their own before fieldkit's photos counted them
-    # in ``fetched``. A link a start had tried got no more from any start, so it has none left;
-    # one only a load had tried has had one.
+    # in ``fetched``. The column says what began the last try, not how many there were: a start
+    # mostly came after the load that failed, so it counts as two and leaves one.
     if "attempt" in columns(c, "piece_photos"):
         for why, tries in TRIED.items():
             c.execute(

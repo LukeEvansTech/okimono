@@ -38,5 +38,5 @@ def test_a_column_and_what_is_carried_into_it_land_together_or_not_at_all(tmp_pa
     assert shape() == before
     db = open_db(path)
     assert db.one("SELECT rating, rev FROM votes")["rev"] > 0
-    assert db.one("SELECT fetched FROM piece_photos")["fetched"] == f"try 3: {LINK}"
+    assert db.one("SELECT fetched FROM piece_photos")["fetched"] == f"try 2: {LINK}"
     assert db.get("photo_tries", None) is None
