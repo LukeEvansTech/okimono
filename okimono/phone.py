@@ -10,7 +10,7 @@ from typing import Annotated, Any, Callable
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from fieldkit import api, runs, scheduler, verdict
+from fieldkit import api, photos, runs, scheduler, verdict
 from fieldkit.db import DB
 from fieldkit.llm import LLM
 from pydantic import Base64Bytes, BaseModel, Field
@@ -330,7 +330,7 @@ def mount(  # pylint: disable=too-many-locals
             name = sweep.full(form.photo, s.img_dir)
         except ValueError as e:
             raise api.Problem(422, "That file is not a photo Okimono can read.") from e
-        collection.set_photo(db, piece_id, name)
+        photos.give(db, piece_id, name)
         return one_piece(piece_id)
 
     @app.get("/api/v1/collection/{piece_id}")

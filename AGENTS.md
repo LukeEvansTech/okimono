@@ -10,7 +10,7 @@ holds what the code does not say.
   The phone's JSON under `/api/v1`: `phone.py`. What a page shows and its words live once in
   `views.py`, read by the pages and the JSON alike; `tests/fixtures/phone/` holds the recorded
   answers the iPhone app decodes. The scheduler, storage
-  helpers, collectors, mail and metrics come from `fieldkit`; change them there, not here.
+  helpers, collectors, pieces' photos (`photos`), mail and metrics come from `fieldkit`; change them there, not here.
 - Deployed on the talos-cluster (`kubernetes/apps/custom/okimono`), which alerts on
   `okimono_last_success_timestamp_seconds` from `GET /metrics`. The cluster runs the image of the
   latest `v*` tag: a merge to `main` deploys nothing until a tag is pushed and the pin is bumped.

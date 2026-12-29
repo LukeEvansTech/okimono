@@ -1,5 +1,5 @@
-"""The app's schema. The run ledger, the seen-before store and the model answer cache come
-from fieldkit."""
+"""The app's schema. The run ledger, the seen-before store, the model answer cache and the
+pieces' photos come from fieldkit."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ import json
 import sqlite3
 from pathlib import Path
 
-from fieldkit import llm_cache, runs, seen
-from fieldkit.db import DB, add_column
+from fieldkit import llm_cache, photos, runs, seen
+from fieldkit.db import DB, add_column, columns
 
 from . import twins
 
@@ -42,7 +42,10 @@ CREATE TABLE twin_links (
 );
 """
 
-SCHEMA = runs.SCHEMA + seen.SCHEMA + llm_cache.SCHEMA + """
+# What started the last try of a photo link, before the tries were counted, as a count.
+TRIED = {"load": 1, "start": 3}
+
+SCHEMA = runs.SCHEMA + seen.SCHEMA + llm_cache.SCHEMA + photos.SCHEMA + """
 CREATE TABLE IF NOT EXISTS listings (
     id INTEGER PRIMARY KEY,
     source TEXT NOT NULL,
@@ -65,14 +68,6 @@ CREATE TABLE IF NOT EXISTS listings (
     photo TEXT NOT NULL DEFAULT '',
     detail TEXT NOT NULL DEFAULT '',
     UNIQUE (source, key)
-);
--- A piece's photo, kept apart from the collection so reloading the records keeps it.
-CREATE TABLE IF NOT EXISTS piece_photos (
-    id TEXT PRIMARY KEY,
-    url TEXT NOT NULL DEFAULT '',
-    photo TEXT NOT NULL DEFAULT '',
-    -- The link the photo was fetched from; a link that differs is still owed a fetch.
-    fetched TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS collection (
     id TEXT PRIMARY KEY,
@@ -97,9 +92,8 @@ CREATE TABLE IF NOT EXISTS collection (
 
 def migrate(c: sqlite3.Connection) -> None:
     """Columns added after the first release go here, one ``add_column`` each. All of it is
-    kept or none: a start cut short is taken up whole by the next one."""
-    if not c.in_transaction:
-        c.execute("BEGIN IMMEDIATE")
+    kept or none (``atomic_migrate``): a start cut short is taken up whole by the next one, so
+    nothing here may begin or end a transaction."""
     # votes from before it had rev: rating could not be NULL there, so the table is made
     # again and every row carried over as it was, its rev starting from when it was rated.
     if "rev" not in [r[1] for r in c.execute("PRAGMA table_info(votes)")]:
@@ -132,19 +126,30 @@ def migrate(c: sqlite3.Connection) -> None:
             " SELECT twin_of, id, 'model', '', first_seen FROM listings WHERE twin_of IS NOT NULL"
         )
     twins.regroup(c)  # finishes a change of links an earlier version was stopped in
-    if add_column(c, "piece_photos", "attempt", "TEXT NOT NULL DEFAULT ''"):
-        # Carry over pending downloads, including a start interrupted during a fetch.
-        old = c.execute("SELECT value FROM kv WHERE key = 'photo_tries'").fetchone()
-        if old:
-            c.executemany(
-                "UPDATE piece_photos SET attempt = ? WHERE id = ? AND url = ? AND fetched != url",
-                [(why, key, url) for key, (url, why) in json.loads(old[0]).items()],
+    # Tries of a photo link, kept in a column of their own before fieldkit's photos counted them
+    # in ``fetched``. A link a start had tried got no more from any start, so it has none left;
+    # one only a load had tried has had one.
+    if "attempt" in columns(c, "piece_photos"):
+        for why, tries in TRIED.items():
+            c.execute(
+                "UPDATE piece_photos SET fetched = ? || url"
+                " WHERE attempt = ? AND url != '' AND fetched != url",
+                (f"try {tries}: ", why),
             )
-            c.execute("DELETE FROM kv WHERE key = 'photo_tries'")
+        c.execute("ALTER TABLE piece_photos DROP COLUMN attempt")
+    # And before that, in one value.
+    old = c.execute("SELECT value FROM kv WHERE key = 'photo_tries'").fetchone()
+    if old:
+        c.executemany(
+            "UPDATE piece_photos SET fetched = ? || url"
+            " WHERE id = ? AND url = ? AND fetched != url AND fetched NOT LIKE 'try %'",
+            [(f"try {TRIED[why]}: ", key, url) for key, (url, why) in json.loads(old[0]).items()],
+        )
+        c.execute("DELETE FROM kv WHERE key = 'photo_tries'")
 
 
 def open_db(path: Path) -> DB:
-    db = DB(path, SCHEMA, migrate)
+    db = DB(path, SCHEMA, migrate, atomic_migrate=True)
     with runs.only(db):  # marks a sweep a restart cut off, unless one is alive right now
         pass
     return db

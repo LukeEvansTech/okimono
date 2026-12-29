@@ -12,7 +12,7 @@ from html import unescape
 
 import pytest
 from fastapi.testclient import TestClient
-from fieldkit import collect, runs
+from fieldkit import collect, photos, runs
 from fieldkit.llm import LLM, Completion
 from okimono import collection, config, judge, profile, sources, sweep, twins
 from okimono.db import open_db
@@ -1713,14 +1713,14 @@ def test_an_uploaded_photo_is_never_replaced_by_an_imported_link(env):
     _, db, _ = env
     link, newer = "https://img.example.test/a.jpg", "https://img.example.test/b.jpg"
     owed = "SELECT id FROM piece_photos WHERE url != '' AND fetched != url"  # what is fetched next
-    collection.set_photo(db, "K1", "mine.jpg")  # a piece that had no link
-    collection.photo_links(db, {"K2": link})
+    photos.give(db, "K1", "mine.jpg")  # a piece that had no link
+    photos.links(db, {"K2": link})
     db.run("UPDATE piece_photos SET photo = 'shop.jpg', fetched = url WHERE id = 'K2'")
-    collection.set_photo(db, "K2", "mine.jpg")  # over a photo a link brought
-    assert collection.photo_links(db, {"K1": link, "K2": newer}) == 0
+    photos.give(db, "K2", "mine.jpg")  # over a photo a link brought
+    assert photos.links(db, {"K1": link, "K2": newer}) == 0
     assert db.all(owed) == []
     # a photo that came from a link still gives way to a newer link
-    collection.photo_links(db, {"K3": link})
+    photos.links(db, {"K3": link})
     db.run("UPDATE piece_photos SET photo = 'shop.jpg', fetched = url WHERE id = 'K3'")
-    assert collection.photo_links(db, {"K3": newer}) == 1
+    assert photos.links(db, {"K3": newer}) == 1
     assert [r["id"] for r in db.all(owed)] == ["K3"]

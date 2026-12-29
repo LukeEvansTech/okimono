@@ -12,7 +12,7 @@ from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from fieldkit import design, guard, images, metrics, pages, people, runs, scheduler, verdict
+from fieldkit import design, guard, images, metrics, pages, people, photos, runs, scheduler, verdict
 from fieldkit.db import DB
 
 from . import collection, phone, profile, sweep, views, votes
@@ -22,7 +22,6 @@ from .db import open_db
 SHELF_FILTERS = ("show", "franchise", "vendor", "q")
 HERE = Path(__file__).parent
 MAX_UPLOAD = 5_000_000
-PHOTOS = threading.Lock()
 STALE = "Not saved: the likes changed since that page was loaded. Here they are as they are now."
 SAVED = "Saved. The next sweep judges new listings against these lists."
 TABS = [
@@ -413,40 +412,15 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         query = request.url.query
         return RedirectResponse("/runs" + (f"?{query}" if query else ""), status_code=301)
 
+    def job(trigger: str) -> bool:
+        """The sweep takes the lock itself; False only when another sweep holds it."""
+        return sweep.run(db, s, trigger) is not False
+
     def start(trigger: str) -> bool | str:
-        """Run now, from the page and the phone: the sweep takes the lock itself."""
-        return runs.begin(db, lambda t: bool(sweep.run(db, s, t)), trigger)
+        """Run now, from the page and the phone."""
+        return runs.begin(db, job, trigger)
 
     pages.run_now(app, start=start)
-
-    def fetch_photos(trigger: str) -> None:
-        """Fetch the photos still owed, one at a time: a load of links returns at once. Each try
-        is recorded before its fetch. A link a start has tried is not tried by the next start:
-        another load of links tries it again."""
-        with PHOTOS:
-            owed = db.all(
-                "SELECT id, url FROM piece_photos WHERE url != '' AND fetched != url"
-                " AND (? != 'start' OR attempt != 'start')",
-                trigger,
-            )
-            for r in owed:
-                with db.tx() as c:
-                    tried = c.execute(
-                        "UPDATE piece_photos SET attempt = ? WHERE id = ? AND url = ?"
-                        " AND fetched != url AND (? != 'start' OR attempt != 'start')",
-                        (trigger, r["id"], r["url"], trigger),
-                    )
-                    if not tried.rowcount:
-                        continue
-                name = images.download(r["url"], s.img_dir, referer=r["url"])
-                if name:
-                    db.run(
-                        "UPDATE piece_photos SET photo = ?, fetched = url, attempt = ''"
-                        " WHERE id = ? AND url = ? AND fetched != url",
-                        name,
-                        r["id"],
-                        r["url"],
-                    )
 
     @app.post("/item/{item_id}/photo")
     async def item_photo(request: Request, item_id: str, file: UploadFile | None = None):
@@ -463,7 +437,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         if len(raw) > collection.PHOTO_UPLOAD:
             raise HTTPException(413, "file too large")
         try:
-            collection.set_photo(db, item_id, sweep.full(raw, s.img_dir))
+            photos.give(db, item_id, sweep.full(raw, s.img_dir))
         except ValueError as e:
             raise HTTPException(400, "not an image") from e
         return RedirectResponse(piece_path(request), status_code=303)
@@ -504,8 +478,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             if kind == "collection":
                 collection.replace(db, data)
             elif kind == "photos":
-                collection.photo_links(db, data)
-                threading.Thread(target=fetch_photos, args=("load",), daemon=True).start()
+                photos.links(db, data)
+                threading.Thread(target=photos.fetch, args=(db, s.img_dir), daemon=True).start()
             elif kind == "profile" and isinstance(data, dict):
                 profile.save(db, data)
             else:
@@ -545,8 +519,14 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
 
     if start_scheduler:
         # Photos owed from a load that a restart cut short.
-        threading.Thread(target=fetch_photos, args=("start",), daemon=True).start()
-        scheduler.start(s.schedule, s.common.timezone, lambda: sweep.run(db, s), "sweep")
+        threading.Thread(target=photos.fetch, args=(db, s.img_dir), daemon=True).start()
+        # Waits for a sweep someone started by hand, instead of losing the scheduled one.
+        scheduler.start(
+            s.schedule,
+            s.common.timezone,
+            lambda: runs.scheduled(db, s.common, s.schedule, job),
+            "sweep",
+        )
         missed = scheduler.missed(s.schedule, s.common.timezone, runs.last_started(db))
         if missed and not start_cut_off(db):
             # A fresh volume, or a restart that cost the last scheduled sweep: run it now, not
