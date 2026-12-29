@@ -90,38 +90,6 @@ def replace(db: DB, records: list) -> int:
     return len(new)
 
 
-def photo_links(db: DB, links: dict) -> int:
-    """Record where each piece's photo is to be fetched from, all in one transaction; returns
-    how many changed. A piece keeps the photo it has until the new link's photo has been
-    fetched, and an uploaded photo (one with no link, see ``set_photo``) for good."""
-    if not isinstance(links, dict) or not all(
-        isinstance(k, str) and isinstance(v, str) and v.startswith("https://")
-        for k, v in links.items()
-    ):
-        raise ValueError("expected record ids mapped to https links")
-    if not links:
-        return 0
-    with db.tx() as c:
-        return c.executemany(
-            "INSERT INTO piece_photos (id, url) VALUES (?, ?)"
-            " ON CONFLICT(id) DO UPDATE SET url = excluded.url, attempt = ''"
-            " WHERE url != excluded.url AND (url != '' OR photo = '')",
-            list(links.items()),
-        ).rowcount  # over every link: one the WHERE leaves alone is not counted
-
-
-def set_photo(db: DB, piece: str, name: str) -> None:
-    """An uploaded photo. It drops the piece's link, which marks the photo as his own: no fetch,
-    queued or from a later import, replaces it."""
-    db.run(
-        "INSERT INTO piece_photos (id, photo) VALUES (?, ?)"
-        " ON CONFLICT(id) DO UPDATE SET photo = excluded.photo, url = '', fetched = '',"
-        " attempt = ''",
-        piece,
-        name,
-    )
-
-
 def owned_counts(db: DB) -> dict[str, int]:
     """Pieces per franchise among what is owned or on order."""
     out: dict[str, int] = {}

@@ -12,7 +12,7 @@ import zlib
 import pytest
 import test_app
 from fastapi.testclient import TestClient
-from fieldkit import collect, images
+from fieldkit import collect, images, photos
 from okimono import collection, sweep, web
 from PIL import Image, ImageFile
 
@@ -130,8 +130,9 @@ def linked(env, monkeypatch):
     tried, serve = [], {}
 
     def fetch(url, *_):
-        assert db.one("SELECT 1 FROM piece_photos WHERE url = ? AND attempt != ''", url)
-        assert db.get("photo_tries", None) is None
+        assert db.one(
+            "SELECT 1 FROM piece_photos WHERE fetched LIKE 'try _: ' || ?", url
+        )  # noted first
         tried.append(url)
         if url not in serve:
             raise TimeoutError
@@ -144,7 +145,7 @@ def linked(env, monkeypatch):
 
     def done():
         for thread in threading.enumerate():
-            if "fetch_photos" in thread.name:
+            if "(fetch)" in thread.name:
                 thread.join(10)
         out = tried[:]
         tried.clear()
@@ -163,48 +164,87 @@ def linked(env, monkeypatch):
     return db, start, load, serve
 
 
-def test_a_link_that_fails_is_tried_by_one_start_and_then_by_a_load_only(linked):
+def test_a_link_that_fails_is_tried_three_times_by_starts_and_loads_together(linked):
     db, start, load, serve = linked
     assert load({"S001": LINK}) == [LINK]
-    assert [start(), start(), start()] == [[LINK], [], []]
+    assert [start(), load({"S001": LINK}), start(), load({"S001": LINK})] == [
+        [LINK],
+        [LINK],
+        [],
+        [],
+    ]
     newer = "https://img.example.test/b.jpg"
-    collection.photo_links(db, {"S002": newer})  # one the last start did not have
-    assert [start(), start()] == [[newer], []]
-    serve[LINK] = serve[newer] = saved("PNG")
-    assert load({"S001": LINK}) == [LINK, newer]
-    assert all(i["photo"] for i in collection.find(db))
-    assert start() == []
+    serve[newer] = saved("PNG")
+    assert load({"S001": newer}) == [newer]  # another link starts again
+    assert collection.find(db)[0]["photo"] and start() == []
 
 
 def test_a_linked_photo_that_is_left_out_leaves_the_piece_without_one(linked, left_out):
     db, start, load, serve = linked
     serve[LINK] = left_out
     assert load({"S001": LINK}) == [LINK]
-    assert [start(), start()] == [[LINK], []]
+    assert [start(), start(), start()] == [[LINK], [LINK], []]
     assert {i["photo"] for i in collection.find(db)} == {""}
 
 
-def test_photo_attempts_follow_the_current_link_only(linked):
-    db, start, load, serve = linked
-    assert load({"S001": LINK}) == [LINK]
-    assert start() == [LINK]
-    newer = LINK + "?new"
-    collection.photo_links(db, {"S001": newer})
-    serve[newer] = saved("PNG")
-    assert start() == [newer]
-    assert db.one("SELECT attempt FROM piece_photos WHERE id = 'S001'")["attempt"] == ""
-    db.run("UPDATE piece_photos SET attempt = 'start' WHERE id = 'S001'")
-    collection.set_photo(db, "S001", "mine.jpg")
-    assert db.one("SELECT attempt FROM piece_photos WHERE id = 'S001'")["attempt"] == ""
-    assert start() == []
+def released(db, rows):
+    """``piece_photos`` as v0.46.1 keeps it, with the rows (id, url, photo, fetched, attempt)."""
+    db.run("ALTER TABLE piece_photos ADD COLUMN attempt TEXT NOT NULL DEFAULT ''")
+    with db.tx() as c:
+        c.executemany(
+            "INSERT INTO piece_photos (id, url, photo, fetched, attempt) VALUES (?, ?, ?, ?, ?)",
+            rows,
+        )
 
 
-def test_an_earlier_start_is_still_counted_after_upgrade(linked):
+def kept(db):
+    return {
+        r["id"]: tuple(r)[1:] for r in db.all("SELECT id, url, photo, fetched FROM piece_photos")
+    }
+
+
+def test_tries_an_earlier_version_recorded_are_counted_and_nothing_else_changes(linked):
+    db, start, load, _ = linked
+    at = {k: f"https://img.example.test/{k}.jpg" for k in ("spent", "part", "owed", "had", "new")}
+    released(
+        db,
+        [
+            ("spent", at["spent"], "", "", "start"),
+            ("part", at["part"], "", "", "load"),
+            ("owed", at["owed"], "", "", ""),  # never tried
+            ("had", at["had"], "had.jpg", at["had"], ""),
+            ("new", at["new"], "old.jpg", LINK, "start"),  # shows its last link's photo
+            ("mine", "", "mine.jpg", "", ""),  # uploaded
+        ],
+    )
+    want = {
+        "spent": (at["spent"], "", f"try 2: {at['spent']}"),
+        "part": (at["part"], "", f"try 1: {at['part']}"),
+        "owed": (at["owed"], "", ""),
+        "had": (at["had"], "had.jpg", at["had"]),
+        "new": (at["new"], "old.jpg", f"try 2: {at['new']}"),
+        "mine": ("", "mine.jpg", ""),
+    }
+    for _ in range(2):  # a second start converts nothing again
+        web.open_db(db.path)
+        assert kept(db) == want
+        assert not db.one("SELECT 1 FROM pragma_table_info('piece_photos') WHERE name = 'attempt'")
+    assert [start(), start(), start(), start()] == [
+        [at["spent"], at["part"], at["owed"], at["new"]],
+        [at["part"], at["owed"]],
+        [at["owed"]],
+        [],
+    ]
+    assert load(at | {"mine": LINK}) == []
+    assert kept(db)["mine"] == want["mine"] and kept(db)["new"][1] == "old.jpg"
+
+
+def test_tries_kept_in_one_value_before_the_column_are_counted(linked):
     db, start, _, _ = linked
-    collection.photo_links(db, {"S001": LINK, "S002": LINK + "?new"})
-    db.run("ALTER TABLE piece_photos DROP COLUMN attempt")
+    photos.links(db, {"S001": LINK, "S002": LINK + "?new"})
     db.put("photo_tries", {"S001": [LINK, "start"], "S002": [LINK, "start"]})
     web.open_db(db.path)
     assert db.get("photo_tries", None) is None
+    assert kept(db)["S001"] == (LINK, "", f"try 2: {LINK}")
+    assert start() == [LINK, LINK + "?new"]
     assert start() == [LINK + "?new"]
-    assert start() == []

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from fieldkit import runs, verdict
+from fieldkit import photos, runs, verdict
 from okimono import collection, config, judge, phone, profile, sweep, views, votes
 from okimono.db import open_db
 from okimono.web import create_app
@@ -136,8 +136,8 @@ def seed(db):
     db.put(sweep.LAST_MAIL, {"ids": [1, 2, 4, 7], "at": "2026-01-02 07:03:00", "sent": True})
     votes.put(db, 1, "good")
     votes.put(db, 4, "bad", ["price", "character"])
-    collection.set_photo(db, "P001", "s1.jpg")
-    collection.set_photo(db, "P002", "s2.jpg")
+    photos.give(db, "P001", "s1.jpg")
+    photos.give(db, "P002", "s2.jpg")
     db.run(
         "INSERT INTO runs (id, started, finished, status, trigger, listings, alerts, error)"
         " VALUES (1, '2026-01-02 07:00:00', '2026-01-02 07:03:10', 'success', 'schedule', 40,"
