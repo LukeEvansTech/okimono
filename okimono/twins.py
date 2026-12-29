@@ -14,6 +14,7 @@ import logging
 import re
 import sqlite3
 import unicodedata
+from itertools import batched
 from typing import Callable
 
 from fieldkit import images, runs
@@ -48,6 +49,8 @@ MAX_FAILURES = 3
 # A statue is compared with picks first seen this recently, whether or not the shop's latest
 # read still showed it: the readers see only a shop's newest products.
 RECENT_DAYS = 180
+# Ids named in one statement: SQLite may allow as few as 999 parameters.
+GROUP = 500
 
 
 def dhash(raw: bytes, side: int = 8) -> str | None:
@@ -365,16 +368,30 @@ def settle(db: DB, picks: list[dict]) -> list[dict]:
 
 def cards(db: DB, rows: list[dict], include: Callable[[dict], bool] | None = None) -> list[dict]:
     """One card per statue: the earliest shown listing's row, with ``shops`` holding every
-    shown listing of the statue. A dropped or unjudged member is never in it."""
-    shown: dict[int, list[dict]] = {}
-    for m in db.all(
-        "SELECT * FROM listings WHERE judged IS NOT NULL AND dropped = 0 AND (twin_of IS NOT NULL"
-        " OR id IN (SELECT twin_of FROM listings WHERE twin_of IS NOT NULL)) ORDER BY id"
-    ):
-        shown.setdefault(head(m), []).append(dict(m))
+    shown listing of the statue. A dropped or unjudged member is never in it. Only the
+    statues of ``rows`` are read, all as they are at one moment."""
+    now: dict[int, dict] = {}
+    shown: dict[int, list[dict]] = {}  # of the statues more than one shop lists
+    with db.tx() as c:
+        c.execute("BEGIN")
+        for ids in batched(dict.fromkeys(r["id"] for r in rows), GROUP):
+            marks = ",".join("?" * len(ids))
+            for m in c.execute(
+                f"SELECT id, twin_of, dropped FROM listings WHERE id IN ({marks})", ids
+            ):
+                now[m["id"]] = m
+        for heads in batched(dict.fromkeys(head(m) for m in now.values()), GROUP):
+            marks = ",".join("?" * len(heads))
+            for m in c.execute(
+                f"WITH twinned AS (SELECT twin_of FROM listings WHERE twin_of IN ({marks}))"
+                " SELECT * FROM listings WHERE judged IS NOT NULL AND dropped = 0"
+                " AND (twin_of IN twinned OR id IN twinned) ORDER BY id",
+                heads,
+            ):
+                shown.setdefault(head(m), []).append(dict(m))
     out, done = [], set()
     for r in rows:
-        mine = db.one("SELECT id, twin_of, dropped FROM listings WHERE id = ?", r["id"])
+        mine = now[r["id"]]
         key = head(mine)
         if key in done:
             continue
