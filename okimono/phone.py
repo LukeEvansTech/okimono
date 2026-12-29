@@ -160,13 +160,15 @@ def mount(  # pylint: disable=too-many-locals
 
     @app.post("/api/v1/new/seen")
     def new_seen(form: SeenForm) -> dict[str, Any]:
-        for i in form.ids:  # the whole statue, hidden listings too; an unknown id matches nothing
-            db.run(
-                "UPDATE listings SET seen = ? WHERE seen IS NULL AND COALESCE(twin_of, id) ="
-                " (SELECT COALESCE(twin_of, id) FROM listings WHERE id = ?)",
-                runs.now(),
-                i,
-            )
+        # Each whole statue, hidden listings too; an unknown id matches nothing. In one update,
+        # so a batch is marked whole or not at all.
+        marks = ",".join("?" * len(form.ids))
+        db.run(
+            "UPDATE listings SET seen = ? WHERE seen IS NULL AND COALESCE(twin_of, id) IN"
+            f" (SELECT COALESCE(twin_of, id) FROM listings WHERE id IN ({marks}))",
+            runs.now(),
+            *form.ids,
+        )
         return new_parts()
 
     @app.get("/api/v1/new/{group}")
