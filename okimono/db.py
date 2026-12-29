@@ -28,6 +28,20 @@ CREATE TABLE IF NOT EXISTS votes (
 );
 """
 
+TWIN_LINKS = """
+-- Each time two listings were found to be the same statue: which pair, how ('photo' or
+-- 'model') and, for a photo, the fingerprint that matched. listings.twin_of is worked out
+-- from these.
+CREATE TABLE twin_links (
+    a INTEGER NOT NULL,
+    b INTEGER NOT NULL,
+    how TEXT NOT NULL,
+    photo_hash TEXT NOT NULL DEFAULT '',
+    made TEXT NOT NULL,
+    PRIMARY KEY (a, b)
+);
+"""
+
 SCHEMA = runs.SCHEMA + seen.SCHEMA + llm_cache.SCHEMA + """
 CREATE TABLE IF NOT EXISTS listings (
     id INTEGER PRIMARY KEY,
@@ -51,17 +65,6 @@ CREATE TABLE IF NOT EXISTS listings (
     photo TEXT NOT NULL DEFAULT '',
     detail TEXT NOT NULL DEFAULT '',
     UNIQUE (source, key)
-);
--- Each time two listings were found to be the same statue: which pair, how ('photo' or
--- 'model') and, for a photo, the fingerprint that matched. listings.twin_of is worked out
--- from these.
-CREATE TABLE IF NOT EXISTS twin_links (
-    a INTEGER NOT NULL,
-    b INTEGER NOT NULL,
-    how TEXT NOT NULL,
-    photo_hash TEXT NOT NULL DEFAULT '',
-    made TEXT NOT NULL,
-    PRIMARY KEY (a, b)
 );
 -- A piece's photo, kept apart from the collection so reloading the records keeps it.
 CREATE TABLE IF NOT EXISTS piece_photos (
@@ -114,22 +117,19 @@ def migrate(c: sqlite3.Connection) -> None:
     # alone. A head has NULL and is named by the others.
     add_column(c, "listings", "twin_of", "INTEGER")
     # When the phone first showed the listing on New (UTC); NULL until it has.
-    before_links = add_column(c, "listings", "seen", "TEXT")
+    add_column(c, "listings", "seen", "TEXT")
     # A hex difference hash of the stored photo; NULL until computed, '' for no usable photo.
     add_column(c, "listings", "photo_hash", "TEXT")
     # When the listing last went to the back of the queue for a verdict or a mail (UTC); NULL
     # for one that has waited since it was first seen.
     add_column(c, "listings", "queued", "TEXT")
-    # A group made before the links were recorded: each member's pair with its head is kept,
-    # as confirmed. Once only, and ``seen`` marks it done: every version that adds that column
-    # records links, so in a database that has it a group with no link is what an interrupted
-    # unlink left behind.
-    if before_links:
+    # The table itself marks the conversion. Create and fill it in the same transaction:
+    # an empty table can mean the last photo link was removed before regrouping.
+    if c.execute("PRAGMA table_info(twin_links)").fetchone() is None:
+        c.execute(TWIN_LINKS)
         c.execute(
-            "INSERT OR IGNORE INTO twin_links (a, b, how, photo_hash, made)"
+            "INSERT INTO twin_links (a, b, how, photo_hash, made)"
             " SELECT twin_of, id, 'model', '', first_seen FROM listings WHERE twin_of IS NOT NULL"
-            " AND NOT EXISTS (SELECT 1 FROM twin_links t WHERE t.a = listings.id"
-            " OR t.b = listings.id)"
         )
     twins.regroup(c)  # finishes a change of links an earlier version was stopped in
     if add_column(c, "piece_photos", "attempt", "TEXT NOT NULL DEFAULT ''"):

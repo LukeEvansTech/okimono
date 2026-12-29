@@ -79,9 +79,13 @@ def test_a_link_cut_short_is_not_recorded(path):
     assert not links(db) and group(db) == {1: None, 2: None}
 
 
-def test_a_group_left_by_an_earlier_interrupted_unlink_is_not_taken_as_confirmed(path):
+@pytest.mark.parametrize("before_seen", [False, True])
+def test_a_group_left_by_an_earlier_interrupted_unlink_is_not_taken_as_confirmed(path, before_seen):
     db = linked(path)
     add(db, 3, 4, 5)
+    if before_seen:
+        # v0.33.0 already removed placeholder links, before the phone's New badge.
+        db.run("ALTER TABLE listings DROP COLUMN seen")
     db.run("DELETE FROM twin_links")  # an earlier version stopped here, its link gone
     for _ in range(2):
         db = open_db(path)
