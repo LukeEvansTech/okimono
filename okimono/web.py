@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from fieldkit import design, guard, images, metrics, pages, people, runs, scheduler, verdict
@@ -497,7 +498,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         raw = await file.read(MAX_UPLOAD + 1)
         if len(raw) > MAX_UPLOAD:
             raise HTTPException(413, "file too large")
-        try:
+
+        def load() -> None:
             data = json.loads(raw)
             if kind == "collection":
                 collection.replace(db, data)
@@ -508,6 +510,9 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
                 profile.save(db, data)
             else:
                 raise ValueError("unknown kind")
+
+        try:
+            await run_in_threadpool(load)  # a large file must not hold up other requests
         except ValueError as e:  # JSONDecodeError is one
             raise HTTPException(400, f"not loaded: {type(e).__name__}") from e
         return RedirectResponse("/runs", status_code=303)
