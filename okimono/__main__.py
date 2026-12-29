@@ -4,6 +4,7 @@ python -m okimono serve                         # web UI on :8080 plus the sched
 python -m okimono sweep [--no-notify]           # one sweep now
 python -m okimono push-test                     # one test alert to every registered phone
 python -m okimono push-forget DEVICE            # remove one phone by prefix
+python -m okimono push-forget-account -- "$ACCOUNT"  # remove one account's phones
 python -m okimono resend                        # the last mail again, as it looks now; writes nothing
 python -m okimono sweep --sample N              # judge the N newest per shop; no mail, nothing marked
 python -m okimono backlog [--cap N] [--no-notify]  # judge what a baseline stored; mail the picks
@@ -22,7 +23,7 @@ from pathlib import Path
 from fieldkit import logs, people, push
 from fieldkit.db import DB
 
-from . import collection, config, profile, sweep, views
+from . import accounts, collection, config, profile, sweep, views
 from .db import open_db
 
 
@@ -31,6 +32,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("serve")
     sub.add_parser("push-forget").add_argument("device")
+    # no -h and any number of values: argparse would repeat an account it refused
+    sub.add_parser("push-forget-account", add_help=False).add_argument("account", nargs="*")
     sub.add_parser("push-test")
     sub.add_parser("resend")
     sw = sub.add_parser("sweep")
@@ -44,7 +47,12 @@ def main(argv: list[str] | None = None) -> int:
     ld = sub.add_parser("load")
     ld.add_argument("kind", choices=["collection", "profile"])
     ld.add_argument("file", type=Path)
-    a = ap.parse_args(argv)
+    a, unknown = ap.parse_known_args(argv)
+    if a.cmd == "push-forget-account" and (unknown or not one_account(a.account)):
+        print("failed: expected one exact account after --")
+        return 1
+    if unknown:
+        ap.error(f"unrecognized arguments: {' '.join(unknown)}")
     logs.setup()
     s = config.load()
     db = open_db(s.common.db_path)
@@ -62,6 +70,9 @@ def main(argv: list[str] | None = None) -> int:
         said = push.forget_device(db, a.device)
         print(said)
         return 0 if said == "removed" else 1
+    if a.cmd == "push-forget-account":
+        print(f"removed {push.forget_account(db, a.account[0])}")
+        return 0
     if a.cmd == "push-test":
         return push_test(db, s)
     if a.cmd == "resend":
@@ -87,6 +98,10 @@ def main(argv: list[str] | None = None) -> int:
     if row is None or row["status"] not in ("success", "partial"):
         return 1
     return 1 if row["alerts"].startswith("failed") else 0
+
+
+def one_account(given: list[str]) -> bool:
+    return len(given) == 1 and accounts.exact(given[0])
 
 
 def push_test(db: DB, s: config.Settings) -> int:

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from ipaddress import ip_address
 from pathlib import Path
 
-from fieldkit.config import Common, env_int, env_str
+from fieldkit.config import Common, env_bool, env_int, env_str
 
 
 @dataclass(frozen=True)
@@ -25,6 +25,8 @@ class Settings:
     allowed_hosts: str
     # The address `serve` listens on. The Dockerfile sets it, so the container is reachable.
     bind_address: str
+    # Register a phone only to the account the gateway verified (`accounts.py`).
+    require_account: bool
 
     @property
     def img_dir(self) -> Path:
@@ -50,6 +52,7 @@ def load() -> Settings:
         twin_cap=env_int("OKIMONO_TWIN_CAP", 40),
         allowed_hosts=env_str("OKIMONO_ALLOWED_HOSTS"),
         bind_address=_bind_address(),
+        require_account=env_bool("APNS_REQUIRE_ACCOUNT", False),
     )
     s.img_dir.mkdir(parents=True, exist_ok=True)
     return s
