@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Sequence
 from zoneinfo import ZoneInfo
 
-from fieldkit import collect, design, images, mail, notify, people, runs, seen, verdict
+from fieldkit import collect, design, images, mail, notify, people, read_sizes, runs, seen, verdict
 from fieldkit.db import DB
 from fieldkit.llm import LLM
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -975,4 +975,5 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
             # its message may quote a shop.
             notify.crashed(db, s.common, e)
         runs.finish(db, run_id, status="failed", error=type(e).__name__, noun="sweep")
+    log.info("reads by size since the start: %s", read_sizes.text())
     return run_id
