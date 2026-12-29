@@ -77,20 +77,23 @@ and block direct access to the app port. This also applies when publishing the c
 
 ### Phones by account
 
-By default a registered phone belongs to nobody, and any account sent with it is ignored.
+By default, registration ignores the account header. Turning the setting off keeps existing
+assignments, even if a phone registers again.
 `APNS_REQUIRE_ACCOUNT=true` assigns each phone to the account in `X-Signed-In-Account` and
 refuses a registration without exactly one valid value. Turn it on only when a trusted gateway is
 the only way to reach the app, removes any `X-Signed-In-Account` the caller sent and sets it to
 the verified `sub` of the sign-in. Anybody who can reach the app directly can claim any account.
 
-To remove a person's phones, withdraw their access at the gateway first: a phone that can still
-sign in registers again. Then run this, which works after the access is gone:
+To remove a person's phones, withdraw access at the gateway and end existing sessions or wait
+for their tokens to expire. Otherwise a phone can register again. Run the first line and paste
+the exact `sub` at the prompt, preserving case. Then run the second line.
 
 ```sh
-python -m okimono push-forget-account -- ACCOUNT
+IFS= read -r ACCOUNT
+python -m okimono push-forget-account -- "$ACCOUNT"
 ```
 
-ACCOUNT is the exact `sub`, capitals included; keep the `--`, as one can start with a dash. It
+Keep the quotes and `--` so shell punctuation and leading dashes stay literal. The command
 prints only how many phones it removed and can be repeated. If it says `removed 0` when you
 expected a phone, check the spelling. Signing out does not run it.
 

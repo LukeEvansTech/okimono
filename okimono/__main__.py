@@ -4,7 +4,7 @@ python -m okimono serve                         # web UI on :8080 plus the sched
 python -m okimono sweep [--no-notify]           # one sweep now
 python -m okimono push-test                     # one test alert to every registered phone
 python -m okimono push-forget DEVICE            # remove one phone by prefix
-python -m okimono push-forget-account -- ACCOUNT  # remove every phone of one account
+python -m okimono push-forget-account -- "$ACCOUNT"  # remove one account's phones
 python -m okimono resend                        # the last mail again, as it looks now; writes nothing
 python -m okimono sweep --sample N              # judge the N newest per shop; no mail, nothing marked
 python -m okimono backlog [--cap N] [--no-notify]  # judge what a baseline stored; mail the picks
