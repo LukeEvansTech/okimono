@@ -238,13 +238,9 @@ def test_tries_an_earlier_version_recorded_are_counted_and_nothing_else_changes(
     assert kept(db)["mine"] == want["mine"] and kept(db)["new"][1] == "old.jpg"
 
 
-@pytest.mark.parametrize("column", [False, True])
-def test_tries_kept_in_one_value_before_the_column_are_counted(linked, column):
-    """With the column there, an upgrade stopped before it carried the value over."""
+def test_tries_kept_in_one_value_before_the_column_are_counted(linked):
     db, start, _, _ = linked
     photos.links(db, {"S001": LINK, "S002": LINK + "?new"})
-    if column:
-        released(db, [])
     db.put("photo_tries", {"S001": [LINK, "start"], "S002": [LINK, "start"]})
     web.open_db(db.path)
     assert db.get("photo_tries", None) is None

@@ -142,7 +142,7 @@ def migrate(c: sqlite3.Connection) -> None:
     if old:
         c.executemany(
             "UPDATE piece_photos SET fetched = ? || url"
-            " WHERE id = ? AND url = ? AND fetched != url AND fetched NOT LIKE 'try %'",
+            " WHERE id = ? AND url = ? AND fetched != url",
             [(f"try {TRIED[why]}: ", key, url) for key, (url, why) in json.loads(old[0]).items()],
         )
         c.execute("DELETE FROM kv WHERE key = 'photo_tries'")
