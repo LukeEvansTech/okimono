@@ -336,15 +336,17 @@ def judge_new(
     first: Sequence[tuple[str, str]] = (),
 ) -> dict:
     """Sort this sweep's new listings. Returns the listing rows under ``picks`` and ``rest``,
-    and under ``over``, ``unanswered`` and ``unchecked`` the (shop, key) pairs to leave unseen:
-    over a cap, not answered by the model, or not read by the keyword pass. ``one_per_statue``
-    then reduces the picks. ``first`` (``queued.longest``) is asked about before the rest; one in
-    it that is not new keeps its call for ``recheck``."""
+    and under ``over``, ``unanswered``, ``unpictured`` and ``unchecked`` the (shop, key) pairs to
+    leave unseen: over a cap, not answered by the model, with a photo that could not be fetched,
+    or not read by the keyword pass. ``one_per_statue`` then reduces the picks. ``first``
+    (``queued.longest``) is asked about before the rest; one in it that is not new keeps its
+    call for ``recheck``."""
     out: dict = {
         "picks": [],
         "rest": [],
         "hidden": 0,
         "unanswered": [],
+        "unpictured": [],
         "unchecked": [],
         "over": [],
     }
@@ -370,12 +372,13 @@ def judge_new(
             continue
         got, name = ask(db, s, model, prof, r, i)
         # A photo that would not download cost no model call, so it uses none of the cap.
-        out["asked"] += not (got is None and r["image"] and not name)
+        unpictured = got is None and r["image"] and not name
+        out["asked"] += not unpictured
         if needs_name(db, i):
             out["unchecked"].append((i.source, i.key))
             continue
         if got is None:
-            out["unanswered"].append((i.source, i.key))
+            out["unpictured" if unpictured else "unanswered"].append((i.source, i.key))
             continue
         dropped, liked, reason = got
         out["answered"] += 1
@@ -463,9 +466,9 @@ def recheck(
 ) -> tuple[int, int]:
     """Judge again the listings whose title or tags changed since their verdict (``store``
     has already hidden them). A listing already dropped stays dropped. Returns how many the
-    model answered for and how many it did not; one with no answer, or that the keyword pass
-    cannot read, stays hidden and is asked about again, from the back of the queue. ``first``
-    as in ``judge_new``."""
+    model answered for and how many it did not; one with no answer, that the keyword pass cannot
+    read, or whose photo could not be fetched (in neither count: the model was not asked), stays
+    hidden and is asked about again, from the back of the queue. ``first`` as in ``judge_new``."""
     answered = unanswered = 0
     for i in sorted(known, key=lambda i: queued.place(first, i)):
         r = row(db, i)
@@ -481,13 +484,13 @@ def recheck(
         if budget <= 0:
             continue
         budget -= 1
-        got, _ = ask(db, s, model, prof, r, i)
+        got, name = ask(db, s, model, prof, r, i)
         if needs_name(db, i):
             queued.requeue(db, [(i.source, i.key)])
             continue
         if got is None:
             queued.requeue(db, [(i.source, i.key)])
-            unanswered += 1
+            unanswered += not (r["image"] and not name)
         else:
             answered += 1
             record(db, r["id"], i, got)
@@ -500,13 +503,18 @@ def held_notes(db: DB, sorted_: dict, dropped: dict[str, int], behind: int = 0) 
     a mail does not say it."""
     left = {
         why: sum(len(seen.fresh(db, source, [key])) for source, key in sorted_[why])
-        for why in ("unanswered", "unchecked", "over")
+        for why in ("unanswered", "unpictured", "unchecked", "over")
     }
     left["over"] += behind
     out = []
     if left["unanswered"]:
         out.append(
             f"The model did not answer for {left['unanswered']} new listing(s);"
+            " they will be tried again on the next sweep."
+        )
+    if left["unpictured"]:
+        out.append(
+            f"The photo could not be fetched for {left['unpictured']} new listing(s);"
             " they will be tried again on the next sweep."
         )
     if left["unchecked"]:
@@ -947,8 +955,9 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
             # With no shop read there is no saying that nothing is new; that has its own alert.
             result = heartbeat(db, s) if notify_on and read else "nothing new"
         held: dict[str, set[str]] = {}
-        for source, key in sorted_["unanswered"] + sorted_["unchecked"] + sorted_["over"]:
-            held.setdefault(source, set()).add(key)
+        for why in ("unanswered", "unpictured", "unchecked", "over"):
+            for source, key in sorted_[why]:
+                held.setdefault(source, set()).add(key)
         for name, keys in read.items():
             if sample:
                 break
