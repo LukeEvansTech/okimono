@@ -6,14 +6,16 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Annotated, Any, Callable
+from typing import Annotated, Any, Callable, Coroutine
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
-from fieldkit import api, photos, runs, scheduler, verdict
+from fastapi.routing import APIRoute
+from fieldkit import api, photos, runs, scheduler, uploads, verdict
 from fieldkit.db import DB
 from fieldkit.llm import LLM
 from pydantic import Base64Bytes, BaseModel, Field
+from starlette.requests import ClientDisconnect
 
 from . import accounts, collection, profile, sweep, views, votes
 from .config import Settings
@@ -21,6 +23,7 @@ from .config import Settings
 READING = "Reading the shop's page for more photos and what it says."
 # Seconds before a shop's page that could not be read is tried again.
 RETRY = 600
+PHOTO_TOO_LARGE = "That photo is too large."
 
 
 class Characters(BaseModel):
@@ -50,6 +53,37 @@ class SeenForm(BaseModel):
 
 class PhotoForm(BaseModel):
     photo: Base64Bytes
+
+
+def photo_room(limit: int) -> int:
+    """The longest body a photo of ``limit`` bytes makes: base64 is four characters for every
+    three bytes, the phone's JSON writes each "/" as two, and the object goes around it."""
+    return 2 * 4 * -(-limit // 3) + 1024
+
+
+class PhotoRoute(APIRoute):
+    """A route whose body is refused once it is longer than any photo it would take.
+    FastAPI reads and decodes a whole body before the route can look at its size."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handle = super().get_route_handler()
+
+        async def limited(request: Request) -> Response:
+            try:
+                raw = await uploads.read(
+                    request, photo_room(collection.PHOTO_UPLOAD), PHOTO_TOO_LARGE
+                )
+            except ClientDisconnect as e:  # as FastAPI answers it, not as a crash
+                raise HTTPException(400, "There was an error parsing the body") from e
+            body = [{"type": "http.request", "body": raw, "more_body": False}]
+            del raw  # held once, while the photo is decoded and stored
+
+            async def receive() -> Any:
+                return body.pop() if body else await request.receive()
+
+            return await handle(Request(request.scope, receive))
+
+        return limited
 
 
 def reasons() -> list[dict[str, str]]:
@@ -320,18 +354,24 @@ def mount(  # pylint: disable=too-many-locals
             ],
         }
 
-    @app.post("/api/v1/collection/{piece_id}/photo")
     def save_photo(piece_id: str, form: PhotoForm) -> dict[str, Any]:
         """Add or replace a piece's photo, as the web's own form does."""
         one_piece(piece_id)
         if len(form.photo) > collection.PHOTO_UPLOAD:
-            raise api.Problem(413, "That photo is too large.")
+            raise api.Problem(413, PHOTO_TOO_LARGE)
         try:
             name = sweep.full(form.photo, s.img_dir)
         except ValueError as e:
             raise api.Problem(422, "That file is not a photo Okimono can read.") from e
         photos.give(db, piece_id, name)
         return one_piece(piece_id)
+
+    app.router.add_api_route(
+        "/api/v1/collection/{piece_id}/photo",
+        save_photo,
+        methods=["POST"],
+        route_class_override=PhotoRoute,
+    )
 
     @app.get("/api/v1/collection/{piece_id}")
     def one_piece(piece_id: str) -> dict[str, Any]:
