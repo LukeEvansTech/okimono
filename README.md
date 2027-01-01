@@ -24,6 +24,9 @@ My statue and garage-kit collection, and a daily watch for new listings I might 
 - **Hidden listings** in the phone’s Settings lets you clear a Bad rating or restore a listing
   hidden by a later photo check. Restoring keeps only the original approved cover photo.
 - **Likes**: the characters I collect per franchise and the ones I never want, edited in the app.
+- **Reports**: what I paid by year, franchise, seller and maker, how the prices of the pieces on
+  the shelf are spread, how many of each shop's listings were picks and how I rated them, and the
+  new listings each week. The same figures are at `/api/v1/reports`, for the phone app to draw.
 
 Each person turns the daily email on or off with "Opt in to newsletter" on the Settings page, here or in the
 phone app. It goes to the address they sign in with. The gateway must send their account in

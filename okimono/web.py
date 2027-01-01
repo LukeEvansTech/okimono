@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import threading
+from functools import partial
 from pathlib import Path
 from urllib.parse import quote
 
@@ -12,11 +13,13 @@ from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from fieldkit import design, guard, images, metrics, pages, people, photos, runs, scheduler, verdict
+from fieldkit import design, guard, images, metrics, pages, people, photos
+from fieldkit import reports as fkreports
+from fieldkit import runs, scheduler, verdict
 from fieldkit import views as opening
 from fieldkit.db import DB
 
-from . import collection, phone, profile, sources, sweep, views, votes
+from . import collection, phone, profile, reports, sources, sweep, views, votes
 from .config import Settings
 from .db import open_db
 
@@ -32,6 +35,7 @@ TABS = [
     ("shelf", "Collection", COLLECTION),
     ("orders", "On order", "/orders"),
     ("profile", "Likes", "/profile"),
+    ("reports", "Reports", "/reports"),
     ("runs", "Runs", "/runs"),
     ("notifications", "Notifications", "/notifications"),
     ("settings", "Settings", "/settings"),
@@ -423,6 +427,13 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         sources=sources.WATCH,
     )
 
+    fkreports.mount(
+        app,
+        tpl,
+        build=partial(reports.build, tz=s.common.timezone),
+        db=db,
+        context=lambda _request: base("reports"),
+    )
     pages.notifications_page(app, tpl, db=db)
     # everybody gets the mail until they turn it off; the page itself is the one below
     people.mount(app, db=db, common=s.common, default=True)
