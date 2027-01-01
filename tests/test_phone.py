@@ -523,7 +523,9 @@ def test_today_is_home_and_opens_in_the_viewer_where_a_rating_returns_to_its_pla
     assert (went.status_code, went.headers["location"]) == (303, "/today?view=viewer#at1")
     assert votes.of(db, [7])[7]["rating"] == "good"
     # a place is only for the two pages with a viewer, and is a number
-    went = client.post("/listing/7/vote", data=form | {"return": "//elsewhere"}, follow_redirects=False)
+    went = client.post(
+        "/listing/7/vote", data=form | {"return": "//elsewhere"}, follow_redirects=False
+    )
     assert went.headers["location"] == "/listing/7"
     assert client.post("/listing/7/vote", data=form | {"at": "-1"}).status_code == 422
     # New opens as cards until Settings says otherwise; every view draws the same statues
@@ -534,7 +536,9 @@ def test_today_is_home_and_opens_in_the_viewer_where_a_rating_returns_to_its_pla
     assert "grid-big" not in client.get("/new?view=cards").text
     settings = client.get("/settings").text
     assert "Home page" in settings and ">Viewer</option>" in settings
-    saved = client.post("/settings", data={"new": "viewer", "_home": "/collection"}, follow_redirects=False)
+    saved = client.post(
+        "/settings", data={"new": "viewer", "_home": "/collection"}, follow_redirects=False
+    )
     assert saved.status_code == 303 and "loupe-whole" in client.get("/new").text
     assert client.get("/", follow_redirects=False).headers["location"] == "/collection"
 
