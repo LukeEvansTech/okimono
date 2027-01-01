@@ -555,6 +555,7 @@ def test_today_is_home_and_opens_in_the_viewer_where_a_rating_returns_to_its_pla
     assert "<table" in client.get("/new?view=list").text
     # Today's list keeps the rating, New's search keeps the view when it is cleared
     assert client.get("/today?view=list").text.count('<form class="rating"') == 2
+    assert '<form class="rating"' not in client.get("/today?view=cards").text  # an overview
     assert 'href="/new?view=list"' in client.get("/new?view=list&q=wren").text
     assert "grid-big" in client.get("/new?view=photos").text
     assert "grid-big" not in client.get("/new?view=cards").text
@@ -570,7 +571,7 @@ def test_today_is_home_and_opens_in_the_viewer_where_a_rating_returns_to_its_pla
 def test_the_last_mail_is_rated_on_its_page(made):
     client, db, _ = made
     seed(db)
-    page = client.get("/today?view=cards").text
+    page = client.get("/today?view=photos").text
     # the mail's cards only, each with its buttons, showing what is on record; the one
     # rated bad is put away, and its own page still shows the rating
     assert page.count('<form class="rating"') == 2 and "Gull night version" not in page

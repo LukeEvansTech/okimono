@@ -2,6 +2,8 @@
 {% set rate = mailed is defined %}
 {% set key = "today" if rate else "new" %}
 {% set view = opens.now(key) | trim %}
+{#- Large cards hold Today's rating and its reasons; the small ones of Cards are an overview. -#}
+{% set big = view == "photos" or (rate and view == "viewer") %}
 {% block title %}{{ "Today" if rate else "New" }}{% endblock %}
 {% block head %}{{ fkp.loupe_assets(version) }}{% endblock %}
 {#- Today's rating of a statue, which comes back to it in the view it was drawn in. -#}
@@ -20,7 +22,7 @@
   {% if r.shops and r.shops | length > 1 %}
   <ul class="plain small">{% for x in r.shops %}<li class="between"><a href="{{ x.url }}" rel="noopener noreferrer">{{ x.source }}</a><span class="num">{{ x.price | price }}</span></li>{% endfor %}</ul>
   {% endif %}
-  {% if rate %}{{ rating(r) }}{% endif %}
+  {% if rate and big %}{{ rating(r) }}{% endif %}
 </li>
 {%- endmacro %}
 {#- One of New's two parts, drawn as the page's view says. -#}
@@ -29,6 +31,7 @@
 {{ fkp.page_head(title, rows | length) }}
 {% if view == "list" %}
 <section class="panel">
+  <div class="scroll" tabindex="0" role="region" aria-label="{{ title }}">
   <table data-sort="off">
     <thead><tr><th>Statue</th><th>Shop</th><th>Price</th><th>First seen</th>{% if rate %}<th>Rating</th>{% endif %}</tr></thead>
     <tbody>
@@ -47,9 +50,10 @@
       {% endfor %}
     </tbody>
   </table>
+  </div>
 </section>
 {% else %}
-<ul class="grid{{ ' grid-big' if view == 'photos' }}" id="{{ id }}">{% for r in rows %}{{ cell(r) }}{% endfor %}</ul>
+<ul class="grid{{ ' grid-big' if big }}" id="{{ id }}">{% for r in rows %}{{ cell(r) }}{% endfor %}</ul>
 {% endif %}
 {% endif %}
 {%- endmacro %}
