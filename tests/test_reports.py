@@ -18,6 +18,7 @@ NOW = dt.datetime(2026, 3, 18, 12, tzinfo=dt.timezone.utc)  # a Wednesday
 EC, SF, MM = "Example Collectibles", "Sample Figures", "Made-up Market"
 WORKS, STUDIO = "Example Works", "Invented Studio"
 SKY, MOON = "Sky Pirates", "Moon Knights"
+COVERED = "the ones with a price paid and a date bought."
 
 
 def piece(pid, state, date="", paid=None, maker="", vendor="", franchise=""):
@@ -128,9 +129,7 @@ def test_spend_by_year_says_which_pieces_have_no_price(seeded):
         ("2025", 1790, "£1,790 · 2 of 3 pieces"),  # the cancelled order is not in it
         ("2026", 200, "£200 · 1 piece"),
     ]
-    assert one["note"].endswith(
-        "Covers 5 of 8 pieces: the ones with a price paid and a date bought."
-    )
+    assert one["note"].endswith("Covers 5 of 8 pieces: " + COVERED)
 
 
 def test_a_year_and_the_tile_add_the_same_prices_to_the_same_pound(blank):
@@ -149,6 +148,15 @@ def test_a_year_is_the_one_the_collection_shows(blank):
     with db.tx() as con:
         (row,) = reports.build(con, tz="Europe/London", now=NOW)[1]["rows"]
     assert row["label"] == "2025"  # half past eleven the night before, in London
+
+
+@pytest.mark.parametrize("date", ["9999-12-31T23:59:59-05:00", "0000-00-00", "45292", "2023-13"])
+def test_a_date_that_is_no_date_is_in_no_year(blank, date):
+    _, db = blank
+    collection.replace(db, [piece("P1", "received", date, 100)])
+    with db.tx() as con:
+        one = reports.build(con, tz="Europe/London", now=NOW)[1]
+    assert one["rows"] == [] and one["note"].endswith("Covers 0 of 1 pieces: " + COVERED)
 
 
 def test_spend_by_franchise_seller_and_maker(seeded):
@@ -232,28 +240,38 @@ def test_one_large_read_is_named(seeded, monkeypatch):
     )
 
 
-def test_a_large_read_after_failed_ones_says_how_many(seeded, monkeypatch):
+# A shop's reads by day of March: None for read, else why not; "cut" for a sweep that read it
+# and was cut off, which a restart marks over when it began. The last stored the three.
+GAP = " on Fri 13 Mar 2026, after 2 sweeps that could not read it: what the shop listed"
+
+
+@pytest.mark.parametrize(
+    "reads, said",
+    [
+        ([(9, None), (10, "Timeout"), (11, "Timeout"), (13, None)], GAP),
+        ([(9, None), (10, "Timeout"), (11, "Timeout"), (13, "cut")], GAP),
+        # read in between by a sweep cut off later: the gap ended there, with its listings
+        ([(10, "Timeout"), (11, "Timeout"), (12, "cut"), (13, None)], ", which lifts its week."),
+        # the three came outside any sweep, after the last one failed
+        ([(9, None), (11, "Timeout"), (12, "Timeout")], GAP),
+    ],
+)
+def test_a_large_read_after_failed_ones_says_how_many(seeded, monkeypatch, reads, said):
     _, db = seeded
     monkeypatch.setattr(reports, "BATCH", 3)
     for lid in (20, 21, 22):
         listing(db, lid, SF, "2026-03-13 07:00:20")
-    # read, not read twice, then read again by the sweep that stored the three; and between,
-    # a sweep cut off after it read the shop, which a restart marks over when it began
-    reads = [(9, None), (10, "Timeout"), (11, "Timeout"), (12, None), (13, None)]
     for run, (day, error) in enumerate(reads, 1):
         at = f"2026-03-{day:02} 07:0"
-        over, status = (f"{at}0:00", "interrupted") if day == 12 else (f"{at}1:00", "partial")
+        over, status = (f"{at}0:00", "interrupted") if error == "cut" else (f"{at}1:00", "partial")
         db.run(
             "INSERT INTO runs (id, started, finished, status) VALUES (?, ?, ?, ?)",
             *(run, f"{at}0:00", over, status),
         )
+        error = None if error == "cut" else error
         db.run("INSERT INTO run_sources (run_id, name, error) VALUES (?, ?, ?)", run, SF, error)
         db.run("INSERT INTO run_sources (run_id, name, error) VALUES (?, ?, 'Timeout')", run, EC)
-    note = section(db, "New listings each week")["note"]
-    assert note.endswith(
-        " on Fri 13 Mar 2026, after 2 sweeps that could not read it: what the shop listed"
-        " meanwhile is all counted on that day."
-    )
+    assert said in section(db, "New listings each week")["note"]
 
 
 def test_a_large_read_of_a_week_drawn_is_named_before_a_larger_one_this_week(seeded, monkeypatch):

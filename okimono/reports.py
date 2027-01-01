@@ -7,6 +7,7 @@ here knows what a piece is worth now, and a listing's price is overwritten, so i
 from __future__ import annotations
 
 import datetime as dt
+import re
 import sqlite3
 import statistics
 from typing import Any, Callable
@@ -22,6 +23,7 @@ POUNDS = [100, 200, 400, 800, 1600]  # each band double the last
 BATCH = 200  # an ordinary read stores 100 listings at most: one with more caught up on a gap
 WEEKS = 12  # how far back the weekly chart goes
 SHOWN = "l.judged IS NOT NULL AND l.dropped = 0"  # SQL: a listing with a page
+MONTH = re.compile(r"((?:19|20)\d\d)(-(0[1-9]|1[0-2]))?")  # a year, or a year and a month
 
 
 def _pounds(value: float) -> str:
@@ -86,10 +88,15 @@ def by_year(kept: list[sqlite3.Row], tz: str) -> dict[str, Any]:
     """Pounds paid for the pieces bought in each year, in year order."""
 
     def year(r: sqlite3.Row) -> str:
-        # the year of the day the Collection shows; a month alone ("2023-07") is no day
-        day = pages.day(r["bought"], tz)
-        y = r["bought"][:4] if day == pages.UNKNOWN else day[-4:]
-        return y if len(y) == 4 and y.isdecimal() else ""  # the date is the file's own text
+        """The year of the day the Collection shows, or of a month alone ("2023-07"), which is
+        no day; '' for anything else: the date is the file's own text."""
+        try:
+            day = pages.day(r["bought"], tz)
+        except OverflowError:  # the calendar's last day, moved past it by its zone
+            return ""
+        partial = MONTH.fullmatch(r["bought"])
+        y = day[-4:] if day != pages.UNKNOWN else partial[1] if partial else ""
+        return y if y.isdecimal() else ""
 
     years = _sums(kept, year)
     covered = sum(priced for _, priced, _ in years.values())
@@ -231,11 +238,14 @@ def weekly(con: sqlite3.Connection, tz: str, now: dt.datetime) -> dict[str, Any]
     if not most:
         return one
     # The run history says whether it followed a gap: the sweeps that could not read the shop
-    # since the last one that did. Only sweeps over before the read: the one that made it began
-    # before it too, and read the shop. An interrupted one is marked over when it began.
+    # since the last one that did. The sweep that made the read is not one of them: the last
+    # begun before it, unless that one was over by then (a read made outside a sweep). An
+    # interrupted sweep is marked over when it began, so it is taken as still going.
     reads = (
-        "FROM run_sources s JOIN runs r ON r.id = s.run_id"
-        " WHERE s.name = ?1 AND r.finished < ?2 AND r.status != 'interrupted'"
+        "FROM run_sources s JOIN runs r ON r.id = s.run_id WHERE s.name = ?1 AND r.started <= ?2"
+        " AND r.id NOT IN (SELECT id FROM (SELECT id, finished, status FROM runs"
+        " WHERE started <= ?2 ORDER BY started DESC, id DESC LIMIT 1)"
+        " WHERE status = 'interrupted' OR finished IS NULL OR finished >= ?2)"
     )
     missed = con.execute(
         f"SELECT COUNT(*) n {reads} AND s.error IS NOT NULL AND r.started > COALESCE("  # nosec B608
