@@ -195,6 +195,8 @@ def _toggle(vote: dict | None, value: str) -> tuple[str, list[str]]:
     rating, _, reason = value.partition(":")
     if rating == "good" and not reason:
         return ("" if vote and vote["rating"] == "good" else "good"), []
+    if rating == "bad" and not reason:  # the viewer's Bad gives no reason; again clears it
+        return ("" if vote and vote["rating"] == "bad" else "bad"), []
     if rating == "bad" and reason in REASONS:
         had = vote["reasons"] if vote else []
         reasons = [k for k in had if k != reason] if reason in had else had + [reason]

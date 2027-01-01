@@ -528,6 +528,24 @@ def test_today_is_home_and_opens_in_the_viewer_where_a_rating_returns_to_its_pla
     )
     assert went.headers["location"] == "/listing/7"
     assert client.post("/listing/7/vote", data=form | {"at": "-1"}).status_code == 422
+    # the viewer's Bad gives no reason, and pressing it again clears it
+    went = client.post("/listing/7/vote", data=form | {"rating": "bad"}, follow_redirects=False)
+    assert went.headers["location"] == "/today?view=viewer#at1"
+    assert (votes.of(db, [7])[7]["rating"], votes.of(db, [7])[7]["reasons"]) == ("bad", [])
+    client.post("/listing/7/vote", data=form | {"rating": "bad"})
+    assert votes.of(db, [7]) == {}
+    # New's search comes back with the place, and Today's card in the view it was drawn in
+    sought = {"rating": "good", "return": "/new", "at": "0", "q": "captain wren"}
+    went = client.post("/listing/7/vote", data=sought, follow_redirects=False)
+    assert went.headers["location"] == "/new?view=viewer&q=captain+wren#at0"
+    for view, where in (("cards", "/today?view=cards#l7"), ("nope", "/today#l7")):
+        card = {"rating": "good", "return": "/today", "view": view}
+        went = client.post("/listing/7/vote", data=card, follow_redirects=False)
+        assert went.headers["location"] == where
+    assert 'name="view" value="photos"' in client.get("/today?view=photos").text
+    # an old link to the Collection with its filters still opens it
+    old = client.get("/?show=have", follow_redirects=False)
+    assert old.headers["location"] == "/collection?show=have"
     # New opens as cards until Settings says otherwise; every view draws the same statues
     assert "loupe-whole" not in client.get("/new").text
     assert 'name="return" value="/new"' in client.get("/new?view=viewer").text

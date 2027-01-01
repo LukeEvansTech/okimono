@@ -16,7 +16,7 @@
   {% if r.shops and r.shops | length > 1 %}
   <ul class="plain small">{% for x in r.shops %}<li class="between"><a href="{{ x.url }}" rel="noopener noreferrer">{{ x.source }}</a><span class="num">{{ x.price | price }}</span></li>{% endfor %}</ul>
   {% endif %}
-  {% if rate %}{{ fkp.rating("/listing/" ~ r.id ~ "/vote", r.vote.rating if r.vote else "", REASONS, r.vote.reasons if r.vote else [], fields={"return": "/today", "version": r.vote_version}) }}{% endif %}
+  {% if rate %}{{ fkp.rating("/listing/" ~ r.id ~ "/vote", r.vote.rating if r.vote else "", REASONS, r.vote.reasons if r.vote else [], fields={"return": "/today", "version": r.vote_version, "view": view}) }}{% endif %}
 </li>
 {%- endmacro %}
 {#- One of New's two parts, drawn as the page's view says. -#}
@@ -31,8 +31,12 @@
       {% for r in rows %}
       <tr{% if rate %} id="l{{ r.id }}"{% endif %}>
         <td><a href="/listing/{{ r.id }}">{{ r.name }}</a></td>
+        {% if r.shops and r.shops | length > 1 %}
+        <td data-label="Shops" colspan="2"><ul class="plain">{% for x in r.shops %}<li class="between"><a href="{{ x.url }}" rel="noopener noreferrer">{{ x.source }}</a><span class="num">{{ x.price | price }}</span></li>{% endfor %}</ul></td>
+        {% else %}
         <td data-label="Shop">{{ r.source }}</td>
         <td data-label="Price" class="num">{{ r.price | price }}</td>
+        {% endif %}
         <td data-label="First seen">{{ fkp.when(r.first_seen, relative=true) }}</td>
       </tr>
       {% endfor %}
@@ -56,8 +60,9 @@
   {{ fkp.buttons("/new" if q else "") }}
 </form>
 {% endif %}
-{% if picks or rest %}{{ opens.switch("/" ~ key, key) }}{% endif %}
 <div class="stack" id="results">
+{#- Inside the part a search draws again, so its links carry the search as it is now. -#}
+{% if picks or rest %}{{ opens.switch("/" ~ key, key) }}{% endif %}
 {% if not rate and not picks and not rest %}
 {% if q %}
 <div class="panel">{{ fkp.empty("No new listings match “" ~ q ~ "”", "", "Show every new listing", "/new") }}</div>
@@ -71,7 +76,7 @@
 {% for r in picks + rest %}
 {% set _ = slides.append(dict(
   name=r.name, href="/listing/" ~ r.id, pic="/img/" ~ r.photo if r.photo else "", price=r.price | price,
-  rate=dict(action="/listing/" ~ r.id ~ "/vote", rated=r.vote.rating if r.vote else "", fields={"return": "/" ~ key, "version": r.vote_version})
+  rate=dict(action="/listing/" ~ r.id ~ "/vote", rated=r.vote.rating if r.vote else "", fields={"return": "/" ~ key, "version": r.vote_version, "q": q | default("")})
 )) %}
 {% endfor %}
 {{ fkp.loupe(slides, "Today" if rate else "New", "Listing", whole=true) }}

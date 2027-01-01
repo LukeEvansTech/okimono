@@ -219,8 +219,11 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         return tpl.TemplateResponse(request, name, base(nav) | ctx, status_code=status_code)
 
     @app.get("/")
-    def home():
-        return RedirectResponse(opening.home(db, HOMES), status_code=307)
+    def home(request: Request):
+        # The Collection was here: a link to it with its filters still opens it.
+        filters = pages.list_filters(request, SHELF_FILTERS)
+        target = pages.href(COLLECTION, filters) if filters else opening.home(db, HOMES)
+        return RedirectResponse(target, status_code=307)
 
     @app.get(COLLECTION, response_class=HTMLResponse)
     def shelf(request: Request, show: str = "", franchise: str = "", vendor: str = "", q: str = ""):
@@ -296,6 +299,8 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         back: str = Form("", alias="return"),
         version: int | None = Form(None),
         at: int | None = Form(None, ge=0),
+        view: str = Form(""),
+        q: str = Form(""),
     ):
         if not votes.shown(db, listing_id):
             raise pages.not_found("Listing not found", "Open New", "/new")
@@ -306,12 +311,16 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             raise HTTPException(409, "The rating changed. Reload the listing.") from e
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-        # Back to where it was rated: its place in the viewer (which sends it), its card on
-        # Today's list, or the listing's own page.
+        # Back to where it was rated: its place in the viewer (which sends it) with New's
+        # search, its card on Today in the view it was drawn in, or the listing's own page.
         if back in ("/today", "/new") and at is not None:
-            target = f"{back}?view=viewer#at{at}"
+            search = q if back == "/new" else ""
+            target = pages.href(back, view="viewer", q=search) + f"#at{at}"
+        elif back == "/today":
+            drawn = view if view in dict(opening.BROWSE) else ""
+            target = pages.href(back, view=drawn) + f"#l{listing_id}"
         else:
-            target = f"/today#l{listing_id}" if back == "/today" else f"/listing/{listing_id}"
+            target = f"/listing/{listing_id}"
         return RedirectResponse(target, status_code=303)
 
     @app.get("/listing/{listing_id}", response_class=HTMLResponse)
