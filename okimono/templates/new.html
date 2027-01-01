@@ -4,6 +4,10 @@
 {% set view = opens.now(key) | trim %}
 {% block title %}{{ "Today" if rate else "New" }}{% endblock %}
 {% block head %}{{ fkp.loupe_assets(version) }}{% endblock %}
+{#- Today's rating of a statue, which comes back to it in the view it was drawn in. -#}
+{% macro rating(r) -%}
+{{ fkp.rating("/listing/" ~ r.id ~ "/vote", r.vote.rating if r.vote else "", REASONS, r.vote.reasons if r.vote else [], fields={"return": "/today", "version": r.vote_version, "view": view}) }}
+{%- endmacro %}
 {% macro cell(r) -%}
 <li class="cell"{% if rate %} data-q="{{ r | card_words }}" id="l{{ r.id }}"{% endif %}>
   <a class="cell-link" href="/listing/{{ r.id }}">
@@ -16,7 +20,7 @@
   {% if r.shops and r.shops | length > 1 %}
   <ul class="plain small">{% for x in r.shops %}<li class="between"><a href="{{ x.url }}" rel="noopener noreferrer">{{ x.source }}</a><span class="num">{{ x.price | price }}</span></li>{% endfor %}</ul>
   {% endif %}
-  {% if rate %}{{ fkp.rating("/listing/" ~ r.id ~ "/vote", r.vote.rating if r.vote else "", REASONS, r.vote.reasons if r.vote else [], fields={"return": "/today", "version": r.vote_version, "view": view}) }}{% endif %}
+  {% if rate %}{{ rating(r) }}{% endif %}
 </li>
 {%- endmacro %}
 {#- One of New's two parts, drawn as the page's view says. -#}
@@ -26,7 +30,7 @@
 {% if view == "list" %}
 <section class="panel">
   <table data-sort="off">
-    <thead><tr><th>Statue</th><th>Shop</th><th>Price</th><th>First seen</th></tr></thead>
+    <thead><tr><th>Statue</th><th>Shop</th><th>Price</th><th>First seen</th>{% if rate %}<th>Rating</th>{% endif %}</tr></thead>
     <tbody>
       {% for r in rows %}
       <tr{% if rate %} id="l{{ r.id }}"{% endif %}>
@@ -38,6 +42,7 @@
         <td data-label="Price" class="num">{{ r.price | price }}</td>
         {% endif %}
         <td data-label="First seen">{{ fkp.when(r.first_seen, relative=true) }}</td>
+        {% if rate %}<td data-label="Rating">{{ rating(r) }}</td>{% endif %}
       </tr>
       {% endfor %}
     </tbody>
@@ -57,7 +62,7 @@
 <form class="panel filters" method="get" action="/new" data-live="results">
   {{ opens.keep("new") }}
   {{ fkp.text("q", "Search", q, type="search", grow=true, placeholder="Name or shop") }}
-  {{ fkp.buttons("/new" if q else "") }}
+  {{ fkp.buttons(fk.href("/new", view=request.query_params.get("view")) if q else "") }}
 </form>
 {% endif %}
 <div class="stack" id="results">
@@ -65,7 +70,7 @@
 {% if picks or rest %}{{ opens.switch("/" ~ key, key) }}{% endif %}
 {% if not rate and not picks and not rest %}
 {% if q %}
-<div class="panel">{{ fkp.empty("No new listings match “" ~ q ~ "”", "", "Show every new listing", "/new") }}</div>
+<div class="panel">{{ fkp.empty("No new listings match “" ~ q ~ "”", "", "Show every new listing", fk.href("/new", view=request.query_params.get("view"))) }}</div>
 {% else %}
 <div class="panel">{{ fkp.empty("No new listings to show yet", "A shop's first read is a baseline, so listings appear from the first sweep after it that finds something new." ~ (" " ~ fk.count(waiting, "listing", sep=true) ~ " " ~ ("is" if waiting == 1 else "are") ~ " on record from the baseline." if waiting else "")) }}</div>
 {% endif %}

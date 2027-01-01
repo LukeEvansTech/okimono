@@ -532,8 +532,11 @@ def test_today_is_home_and_opens_in_the_viewer_where_a_rating_returns_to_its_pla
     went = client.post("/listing/7/vote", data=form | {"rating": "bad"}, follow_redirects=False)
     assert went.headers["location"] == "/today?view=viewer#at1"
     assert (votes.of(db, [7])[7]["rating"], votes.of(db, [7])[7]["reasons"]) == ("bad", [])
-    client.post("/listing/7/vote", data=form | {"rating": "bad"})
-    assert votes.of(db, [7]) == {}
+    own = client.get("/listing/7").text  # put away, its own page takes the Bad off
+    assert "Clear rating" in own and 'id="l7"' not in client.get("/today?view=cards").text
+    version = own.split('name="version" value="')[-1].split('"')[0]
+    client.post("/listing/7/vote", data={"rating": "bad", "version": version})
+    assert votes.of(db, [7]) == {} and "Clear rating" not in client.get("/listing/7").text
     # New's search comes back with the place, and Today's card in the view it was drawn in
     sought = {"rating": "good", "return": "/new", "at": "0", "q": "captain wren"}
     went = client.post("/listing/7/vote", data=sought, follow_redirects=False)
@@ -550,6 +553,9 @@ def test_today_is_home_and_opens_in_the_viewer_where_a_rating_returns_to_its_pla
     assert "loupe-whole" not in client.get("/new").text
     assert 'name="return" value="/new"' in client.get("/new?view=viewer").text
     assert "<table" in client.get("/new?view=list").text
+    # Today's list keeps the rating, New's search keeps the view when it is cleared
+    assert client.get("/today?view=list").text.count('<form class="rating"') == 2
+    assert 'href="/new?view=list"' in client.get("/new?view=list&q=wren").text
     assert "grid-big" in client.get("/new?view=photos").text
     assert "grid-big" not in client.get("/new?view=cards").text
     settings = client.get("/settings").text
