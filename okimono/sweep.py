@@ -929,6 +929,7 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
                 log.warning("source %s failed: %s", got.name, type(e).__name__)
                 runs.source(db, run_id, got.name, error=type(e).__name__, seconds=got.seconds)
                 continue
+            sources.note(db, run_id, got)
             runs.source(db, run_id, got.name, count=len(got.items), seconds=got.seconds)
             new += got.items[:sample] if sample else [i for i in got.items if i.key in fresh]
             new += waiting
@@ -975,7 +976,8 @@ def _run(db: DB, s: Settings, trigger: str, notify_on: bool, sample: int) -> int
             db.put(HELD, held_notes(db, sorted_, dropped, behind))
         log.info("sweep %s: %s, model calls %s", run_id, result, model.usage.calls)
         # A sweep that read no shop says so, once until one works; a quiet run says nothing.
-        runs.finish(db, run_id, alerts=result, common=s.common if notify_on else None, noun="sweep")
+        told = s.common if notify_on else None
+        runs.finish(db, run_id, alerts=result, common=told, noun="sweep", sources=sources.WATCH)
     except Exception as e:  # pylint: disable=broad-exception-caught
         log.exception("sweep crashed")
         if notify_on:

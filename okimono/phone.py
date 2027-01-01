@@ -17,7 +17,7 @@ from fieldkit.llm import LLM
 from pydantic import Base64Bytes, BaseModel, Field
 from starlette.requests import ClientDisconnect
 
-from . import accounts, collection, profile, sweep, views, votes
+from . import accounts, collection, profile, sources, sweep, views, votes
 from .config import Settings
 
 READING = "Reading the shop's page for more photos and what it says."
@@ -174,6 +174,7 @@ def mount(  # pylint: disable=too-many-locals
         delivered=delivered,
         common=s.common,
         device_account=accounts.signed_in if s.require_account else None,
+        sources=sources.WATCH,
     )
 
     @app.get("/api/v1/new")

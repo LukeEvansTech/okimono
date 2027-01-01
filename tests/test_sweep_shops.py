@@ -331,3 +331,14 @@ def test_a_cut_word_is_not_an_exclusion_but_tags_and_links_still_count(env):
     assert state["asked"] == [prefix]
     hidden = db.all("SELECT key FROM listings WHERE dropped ORDER BY key")
     assert [r["key"] for r in hidden] == ["4", "5"]
+
+
+def test_every_shop_says_whether_it_works(env):
+    s, db, _ = env
+    sweep.run(db, s)
+    client = TestClient(create_app(s, db))
+    assert "See each source" in client.get("/runs").text
+    assert "Shop" in client.get("/runs/sources").text
+    shop = client.get("/api/v1/source-health/shop").json()
+    assert shop["state"] == "ok" and shop["latest"] > 0
+    assert 'fieldkit_source_state{source="Shop",state="ok"} 1' in client.get("/metrics").text
