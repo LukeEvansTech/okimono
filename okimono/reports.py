@@ -10,6 +10,7 @@ import datetime as dt
 import sqlite3
 import statistics
 from typing import Any, Callable
+from zoneinfo import ZoneInfo
 
 from fieldkit import pages
 from fieldkit import reports as fk
@@ -145,17 +146,22 @@ def per_piece(kept: list[sqlite3.Row]) -> dict[str, Any]:
 
 def shops(con: sqlite3.Connection) -> dict[str, Any]:
     """Each shop's listings, how many were picks, and how the statues among them were rated.
-    A rating is the statue's, its earliest rated listing's (see ``votes``), whose row SQLite's
-    MIN() picks: every shop listing the statue counts it."""
+    Both are the statue's, so every shop listing it counts it: a pick when any shown listing of
+    the statue is one, as its card has it (``twins.cards``), and rated as its earliest rated
+    listing is (see ``votes``), whose row SQLite's MIN() picks."""
+    statue = "COALESCE({0}.twin_of, {0}.id)"
     rows = con.execute(
-        "WITH rated AS (SELECT v.rating, MIN(m.id), COALESCE(m.twin_of, m.id) statue"
-        " FROM votes v JOIN listings m ON m.id = v.listing_id"
-        " WHERE m.judged IS NOT NULL AND m.dropped = 0 AND v.rating != '' GROUP BY statue)"
+        f"WITH cards AS (SELECT {statue.format('l')} statue, MAX(l.liked) liked"  # nosec B608
+        f" FROM listings l WHERE {SHOWN} GROUP BY statue),"
+        f" rated AS (SELECT v.rating, MIN(l.id), {statue.format('l')} statue"
+        f" FROM votes v JOIN listings l ON l.id = v.listing_id"
+        f" WHERE {SHOWN} AND v.rating != '' GROUP BY statue)"
         " SELECT l.source, COUNT(*) n,"
-        f" COALESCE(SUM({SHOWN} AND l.liked >= 2), 0) picks,"  # nosec B608
+        f" COALESCE(SUM({SHOWN} AND c.liked >= 2), 0) picks,"
         f" COALESCE(SUM({SHOWN} AND r.rating = 'good'), 0) good,"
         f" COALESCE(SUM({SHOWN} AND r.rating = 'bad'), 0) bad"
-        " FROM listings l LEFT JOIN rated r ON r.statue = COALESCE(l.twin_of, l.id)"
+        f" FROM listings l LEFT JOIN cards c ON c.statue = {statue.format('l')}"
+        f" LEFT JOIN rated r ON r.statue = {statue.format('l')}"
         " GROUP BY l.source ORDER BY n DESC, l.source"
     ).fetchall()
     return fk.table(
@@ -185,35 +191,39 @@ def weekly(con: sqlite3.Connection, tz: str, now: dt.datetime) -> dict[str, Any]
         " FROM listings l JOIN seen_sources b ON b.source = l.source"
         " WHERE l.first_seen > b.baselined"
     )
+    # The watch began with the first shop's first read. That stamp starts the weeks, and is in
+    # none drawn: the week counting began is a part week.
+    began = con.execute("SELECT MIN(baselined) at FROM seen_sources").fetchone()["at"]
     stamps = [r["first_seen"] for r in con.execute(f"SELECT l.first_seen{new}")]  # nosec B608
-    note = (
-        "Listings first seen in each whole week, Monday to Sunday, hidden ones included. What"
-        " a shop already listed when it was first read is left out, and so is the week in"
-        " progress."
-    )
-    # the largest single read the chart or the week in progress holds
-    since = (now - dt.timedelta(weeks=WEEKS + 1)).strftime("%Y-%m-%d")
-    most = con.execute(
-        f"SELECT l.source, l.first_seen, COUNT(*) n{new} AND l.first_seen >= ?"  # nosec B608
-        " GROUP BY l.source, l.first_seen ORDER BY n DESC LIMIT 1",
-        (since,),
-    ).fetchone()
-    if most and most["n"] >= BATCH:
-        note += (
-            f" {most['n']:,} came in one read of {most['source']} on"
-            f" {pages.day(most['first_seen'], tz)}, which lifts its week: a shop read again after"
-            " a gap adds the days it missed at once."
-        )
-    return fk.weekly(
+    one = fk.weekly(
         "New listings each week",
-        stamps,
+        [began, *stamps],
         noun="listing",
         weeks=WEEKS,
         tz=tz,
         now=now,
-        note=note,
+        note="Listings first seen in each whole week, Monday to Sunday, hidden ones included."
+        " What a shop already listed when it was first read is left out, and so is the week in"
+        " progress.",
         empty="No whole week of watching yet.",
     )
+    points = one["panels"][0]["points"]
+    if not points:
+        return one
+    # the largest single read since the first week drawn, the week in progress included
+    first = dt.datetime.combine(dt.date.fromisoformat(points[0]["at"]), dt.time(), ZoneInfo(tz))
+    most = con.execute(
+        f"SELECT l.source, l.first_seen, COUNT(*) n{new} AND l.first_seen >= ?"  # nosec B608
+        " GROUP BY l.source, l.first_seen ORDER BY n DESC LIMIT 1",
+        (first.astimezone(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),),
+    ).fetchone()
+    if most and most["n"] >= BATCH:
+        one["note"] += (
+            f" {most['n']:,} came in one read of {most['source']} on"
+            f" {pages.day(most['first_seen'], tz)}: a shop read again after a gap adds the days it"
+            " missed at once, so that week stands high and the ones before it low."
+        )
+    return one
 
 
 def build(

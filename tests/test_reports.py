@@ -66,7 +66,7 @@ def seed(db):
     listing(db, 7, EC, "2026-03-10 07:00:00", None, judged=None)  # no verdict yet
     listing(db, 8, EC, "2026-03-17 07:00:00", 3)  # the week in progress
     listing(db, 9, SF, "2026-02-24 08:00:00", 2)  # a shop added later: its first read
-    listing(db, 10, SF, "2026-03-05 07:00:00", 2, twin_of=4)  # the statue listing 4 is
+    listing(db, 10, SF, "2026-03-05 07:00:00", twin_of=4)  # the statue listing 4 is: a pick
     listing(db, 11, SF, "2026-03-11 07:00:00", 1)
     listing(db, 12, SF, "2026-03-12 07:00:00")
     listing(db, 13, MM, "2026-03-06 07:00:00")  # its first read is not over: no week has it
@@ -180,7 +180,13 @@ def test_each_shop_counts_its_listings_picks_and_ratings(seeded):
     assert one["head"] == ["Shop", "Listings", "Picks", "Good", "Bad"]
     assert one["rows"] == [
         [EC, "8", "4 · 50%", "1", "1"],
-        [SF, "4", "2 · 50%", "1", "1"],  # the good one is the statue the other shop lists too
+        [
+            SF,
+            "4",
+            "2 · 50%",
+            "1",
+            "1",
+        ],  # one is a pick, and good, as the other shop's listing of it
         [MM, "1", "0 · 0%", "0", "0"],
     ]
 
@@ -203,7 +209,27 @@ def test_one_large_read_is_named(seeded, monkeypatch):
     for lid in (20, 21, 22):
         listing(db, lid, SF, "2026-03-13 19:00:00")
     note = section(db, "New listings each week")["note"]
-    assert "3 came in one read of Sample Figures on Fri 13 Mar 2026, which lifts its week" in note
+    assert "3 came in one read of Sample Figures on Fri 13 Mar 2026: a shop read again" in note
+
+
+def test_a_large_read_before_the_first_week_drawn_is_not_named(seeded, monkeypatch):
+    _, db = seeded
+    monkeypatch.setattr(reports, "BATCH", 3)
+    for lid in (20, 21, 22):
+        listing(db, lid, EC, "2026-02-20 19:00:00")  # the part week the watch began
+    assert "one read" not in section(db, "New listings each week")["note"]
+
+
+def test_weeks_count_from_the_first_read_not_the_first_new_listing(blank):
+    _, db = blank
+    db.run("INSERT INTO seen_sources (source, baselined) VALUES (?, ?)", EC, "2026-03-01 08:00:00")
+    listing(db, 1, EC, "2026-03-01 08:00:00")  # the first read, on a Sunday
+    listing(db, 2, EC, "2026-03-10 07:00:00")
+    (panel,) = section(db, "New listings each week")["panels"]
+    assert [(p["at"], p["value"]) for p in panel["points"]] == [
+        ("2026-03-02", 0.0),  # a whole week of watching that had nothing new
+        ("2026-03-09", 1.0),
+    ]
 
 
 def test_nothing_loaded_says_so_in_every_section(blank):
