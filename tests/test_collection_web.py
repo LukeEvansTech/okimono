@@ -9,7 +9,7 @@ from okimono.db import open_db
 from test_app import picture
 
 HTML = {"accept": "text/html"}
-SHELF = "/"
+SHELF = "/collection"
 FILTERS = "?show=have&franchise=Series&vendor=Shop+%26+Co&q=Piece+%231"
 
 

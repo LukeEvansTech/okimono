@@ -32,15 +32,15 @@ def test_every_typed_word_is_somewhere_in_the_piece(client, q, ids):
     found = app.get("/api/v1/collection", params={"q": q}).json()
     assert [i["id"] for i in found["items"]] == ids
     assert app.get("/api/v1/shelf", params={"q": q}).json()["pieces"] == len(ids)
-    page = app.get("/", params={"q": q}).text
+    page = app.get("/collection", params={"q": q}).text
     assert page.count('id="piece-') == len(ids) and 'id="results"' in page
 
 
 def test_a_search_with_no_match_names_it_and_ignores_accents(client):
     app, db = client
     collection.replace(db, [{"id": "P9", "item": "Pokémon diorama", "state": "received"}])
-    assert "Pokémon diorama" in unescape(app.get("/?q=POKEMON").text)
-    page = unescape(app.get("/?q=+nowhere+").text)
+    assert "Pokémon diorama" in unescape(app.get("/collection?q=POKEMON").text)
+    page = unescape(app.get("/collection?q=+nowhere+").text)
     assert "Nothing matches “nowhere”" in page and 'id="results"' in page
 
 
@@ -71,7 +71,7 @@ def test_the_lists_that_are_all_on_the_page_carry_their_words(client):
     orders = app.get("/orders").text
     assert 'data-find="orders"' in orders and "Deposit paid in March." in orders
     assert "145" not in orders.split('data-q="')[1].split('"')[0]
-    today = app.get("/today").text
+    today = app.get("/today?view=cards").text  # the viewer has no search of its own
     assert 'data-find="picks rest"' in today and 'data-q="Captain Wren on deck' in today
     db.put(sweep.LAST_MAIL, {})
     assert "data-find" not in app.get("/today").text

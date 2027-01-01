@@ -4,6 +4,13 @@
 {% call fkp.page_head(r.name, level=1, crumbs=[("New", "/new")]) %}<span class="num title">{{ r.price | price }}</span> <a class="btn primary" href="{{ r.url }}" rel="noopener noreferrer">Open at {{ r.source }}</a>{% endcall %}
 {% if r.reason %}<p>{{ r.reason }}</p>{% endif %}
 {{ fkp.rating("/listing/" ~ r.id ~ "/vote", vote.rating if vote else "", REASONS, vote.reasons if vote else [], fields={"version": vote_version}) }}
+{#- A Bad from the viewer has no reason to press again, so this takes any Bad off. -#}
+{% if vote and vote.rating == "bad" %}
+<form method="post" action="/listing/{{ r.id }}/vote">
+  <input type="hidden" name="version" value="{{ vote_version }}"><input type="hidden" name="rating" value="bad">
+  {{ fkp.button("Clear rating") }}
+</form>
+{% endif %}
 {% if shops | length > 1 %}
 <section class="panel">
   <ul class="plain">{% for x in shops %}<li class="between"><a href="{{ x.url }}" rel="noopener noreferrer">{{ x.source }}</a><span class="num">{{ x.price | price }}</span></li>{% endfor %}</ul>

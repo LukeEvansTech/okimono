@@ -60,7 +60,7 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
 - **What Luke owns, paid and likes is not in this repository.** It is loaded into the database
   (`python -m okimono load`, or the Runs page). Tests use made-up records only.
 - **A rating is Luke's, and only of what is shown.** `votes` holds one per listing: good, or
-  bad, with reasons from `votes.REASONS` or none (the phone's swipe gives none). The page's
+  bad, with reasons from `votes.REASONS` or none (the phone's swipe and the viewer's Bad give none). The page's
   buttons toggle, the phone sets the end state, and both refuse a listing with no page.
   `votes.change` checks the displayed group version and writes the whole group atomically.
   Every write goes through fieldkit's `verdict.put` on the `votes` table (`rev` is its
@@ -69,7 +69,11 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
   A statue rated bad is left out of New and Today, page and phone (`views._cards`): rating it
   bad puts it away, and clearing the rating on its own page brings it back. The
   judge is shown the latest `PROMPT_CAP` as examples: they move `like` by one at most and
-  never change `drop`. `/today` is the last mail's listings with the buttons. Nothing is
+  never change `drop`. Today (`/today`) is the last mail's listings with the buttons, and
+  the page `/` opens until Settings says otherwise; the Collection is at `/collection`.
+  Today and New each open in one of four views (`web.BROWSE`: Viewer, Photos, Cards, List),
+  chosen on Settings. The viewer's Good and Bad send the statue's place (`at`), and the
+  vote route goes back to it. Nothing is
   rated in the mail itself: its one button, Open in Okimono, goes to the signed page `/rate`
   (`sweep.rate_link`) from fieldkit's `verdict.rate_page` (`web.rate_page`): Good or Bad per
   statue, a second press takes it off. On iPhone and iPad the web page offers a
