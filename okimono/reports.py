@@ -228,8 +228,11 @@ def weekly(con: sqlite3.Connection, tz: str, now: dt.datetime) -> dict[str, Any]
     if not most:
         return one
     # The run history says whether it followed a gap: the sweeps that could not read the shop
-    # since the last one that did.
-    reads = "FROM run_sources s JOIN runs r ON r.id = s.run_id WHERE s.name = ?1 AND r.started < ?2"
+    # since the last one that did. Only sweeps over before the read: the one that made it began
+    # before it too, and read the shop.
+    reads = (
+        "FROM run_sources s JOIN runs r ON r.id = s.run_id WHERE s.name = ?1 AND r.finished < ?2"
+    )
     missed = con.execute(
         f"SELECT COUNT(*) n {reads} AND s.error IS NOT NULL AND r.started > COALESCE("  # nosec B608
         f"(SELECT MAX(r.started) {reads} AND s.error IS NULL), '')",
@@ -239,8 +242,8 @@ def weekly(con: sqlite3.Connection, tz: str, now: dt.datetime) -> dict[str, Any]
         f" {most['n']:,} came in one read of {most['source']} on"
         f" {pages.day(most['first_seen'], tz)}"
     ) + (
-        f", after {pages.count(missed, 'sweep')} that could not read it: that week stands high"
-        " and the ones before it low."
+        f", after {pages.count(missed, 'sweep')} that could not read it: what the shop listed"
+        " meanwhile is all counted on that day."
         if missed
         else ", which lifts its week."
     )

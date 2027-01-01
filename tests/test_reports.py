@@ -218,21 +218,22 @@ def test_a_large_read_after_failed_ones_says_how_many(seeded, monkeypatch):
     _, db = seeded
     monkeypatch.setattr(reports, "BATCH", 3)
     for lid in (20, 21, 22):
-        listing(db, lid, SF, "2026-03-13 19:00:00")
+        listing(db, lid, SF, "2026-03-13 07:00:20")
+    # read, not read twice, then read again by the sweep that stored the three
     for run, (day, error) in enumerate(
-        [(9, None), (10, "Timeout"), (11, "Timeout"), (14, None)], 1
+        [(9, None), (10, "Timeout"), (11, "Timeout"), (13, None)], 1
     ):
+        at = f"2026-03-{day:02} 07:0"
         db.run(
-            "INSERT INTO runs (id, started, status) VALUES (?, ?, 'partial')",
-            run,
-            f"2026-03-{day:02} 07:00:00",
+            "INSERT INTO runs (id, started, finished, status) VALUES (?, ?, ?, 'partial')",
+            *(run, f"{at}0:00", f"{at}1:00"),
         )
         db.run("INSERT INTO run_sources (run_id, name, error) VALUES (?, ?, ?)", run, SF, error)
         db.run("INSERT INTO run_sources (run_id, name, error) VALUES (?, ?, 'Timeout')", run, EC)
     note = section(db, "New listings each week")["note"]
     assert note.endswith(
-        " on Fri 13 Mar 2026, after 2 sweeps that could not read it: that week stands high and"
-        " the ones before it low."
+        " on Fri 13 Mar 2026, after 2 sweeps that could not read it: what the shop listed"
+        " meanwhile is all counted on that day."
     )
 
 
