@@ -1,6 +1,9 @@
-{% extends "base.html" %}{% import "fieldkit_page.html" as fkp %}
+{% extends "base.html" %}{% import "fieldkit_page.html" as fkp %}{% import "fieldkit_views.html" as opens with context %}
 {% set rate = mailed is defined %}
-{% block title %}{{ "The last mail" if rate else "New" }}{% endblock %}
+{% set key = "today" if rate else "new" %}
+{% set view = opens.now(key) | trim %}
+{% block title %}{{ "Today" if rate else "New" }}{% endblock %}
+{% block head %}{{ fkp.loupe_assets(version) }}{% endblock %}
 {% macro cell(r) -%}
 <li class="cell"{% if rate %} data-q="{{ r | card_words }}" id="l{{ r.id }}"{% endif %}>
   <a class="cell-link" href="/listing/{{ r.id }}">
@@ -16,18 +19,44 @@
   {% if rate %}{{ fkp.rating("/listing/" ~ r.id ~ "/vote", r.vote.rating if r.vote else "", REASONS, r.vote.reasons if r.vote else [], fields={"return": "/today", "version": r.vote_version}) }}{% endif %}
 </li>
 {%- endmacro %}
+{#- One of New's two parts, drawn as the page's view says. -#}
+{% macro group(title, rows, id) -%}
+{% if rows %}
+{{ fkp.page_head(title, rows | length) }}
+{% if view == "list" %}
+<section class="panel">
+  <table data-sort="off">
+    <thead><tr><th>Statue</th><th>Shop</th><th>Price</th><th>First seen</th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+      <tr{% if rate %} id="l{{ r.id }}"{% endif %}>
+        <td><a href="/listing/{{ r.id }}">{{ r.name }}</a></td>
+        <td data-label="Shop">{{ r.source }}</td>
+        <td data-label="Price" class="num">{{ r.price | price }}</td>
+        <td data-label="First seen">{{ fkp.when(r.first_seen, relative=true) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% else %}
+<ul class="grid{{ ' grid-big' if view == 'photos' }}" id="{{ id }}">{% for r in rows %}{{ cell(r) }}{% endfor %}</ul>
+{% endif %}
+{% endif %}
+{%- endmacro %}
 {% block main %}
 {% if rate %}
-{% call fkp.page_head("The last mail", level=1, crumbs=[("New", "/new")]) %}{% if mailed %}<span class="muted">Made {{ fkp.when(mailed, relative=true) }}</span>{% endif %}{% endcall %}
-<p class="muted">Rate a listing Good, or Bad with why. The model reads your latest ratings when it judges new listings.</p>
+{% call fkp.page_head("Today", level=1) %}{% if mailed %}<span class="muted">Made {{ fkp.when(mailed, relative=true) }}</span>{% endif %}{% endcall %}
 {% if not picks and not rest %}<div class="panel">{{ fkp.empty("No mail to rate", "The listings of the last mail show here once a sweep has made one." if not mailed else "The listings of the last mail are no longer shown.", "Open New", "/new") }}</div>
-{% else %}{{ fkp.finder("picks rest", placeholder="Name or shop") }}{% endif %}
+{% elif view in ("photos", "cards") %}{{ fkp.finder("picks rest", placeholder="Name or shop") }}{% endif %}
 {% elif picks or rest or q %}
 <form class="panel filters" method="get" action="/new" data-live="results">
+  {{ opens.keep("new") }}
   {{ fkp.text("q", "Search", q, type="search", grow=true, placeholder="Name or shop") }}
   {{ fkp.buttons("/new" if q else "") }}
 </form>
 {% endif %}
+{% if picks or rest %}{{ opens.switch("/" ~ key, key) }}{% endif %}
 <div class="stack" id="results">
 {% if not rate and not picks and not rest %}
 {% if q %}
@@ -36,14 +65,18 @@
 <div class="panel">{{ fkp.empty("No new listings to show yet", "A shop's first read is a baseline, so listings appear from the first sweep after it that finds something new." ~ (" " ~ fk.count(waiting, "listing", sep=true) ~ " " ~ ("is" if waiting == 1 else "are") ~ " on record from the baseline." if waiting else "")) }}</div>
 {% endif %}
 {% endif %}
-{% if not rate and (picks or rest) %}<p><a class="btn" href="/today">Rate the last mail</a></p>{% endif %}
-{% if picks %}
-{{ fkp.page_head(NEW_GROUPS.picks, picks | length) }}
-<ul class="grid grid-big" id="picks">{% for r in picks %}{{ cell(r) }}{% endfor %}</ul>
+{% if view == "viewer" %}
+{#- The viewer over the cards: the photo, its name and price, Good and Bad. -#}
+{% set slides = [] %}
+{% for r in picks + rest %}
+{% set _ = slides.append(dict(
+  name=r.name, href="/listing/" ~ r.id, pic="/img/" ~ r.photo if r.photo else "", price=r.price | price,
+  rate=dict(action="/listing/" ~ r.id ~ "/vote", rated=r.vote.rating if r.vote else "", fields={"return": "/" ~ key, "version": r.vote_version})
+)) %}
+{% endfor %}
+{{ fkp.loupe(slides, "Today" if rate else "New", "Listing", whole=true) }}
 {% endif %}
-{% if rest %}
-{{ fkp.page_head(NEW_GROUPS.other, rest | length) }}
-<ul class="grid{{ ' grid-big' if rate }}" id="rest">{% for r in rest %}{{ cell(r) }}{% endfor %}</ul>
-{% endif %}
+{{ group(NEW_GROUPS.picks, picks, "picks") }}
+{{ group(NEW_GROUPS.other, rest, "rest") }}
 </div>
 {% endblock %}

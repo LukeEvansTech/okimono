@@ -69,7 +69,11 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
   A statue rated bad is left out of New and Today, page and phone (`views._cards`): rating it
   bad puts it away, and clearing the rating on its own page brings it back. The
   judge is shown the latest `PROMPT_CAP` as examples: they move `like` by one at most and
-  never change `drop`. `/today` is the last mail's listings with the buttons. Nothing is
+  never change `drop`. Today (`/today`) is the last mail's listings with the buttons, and
+  the page `/` opens until Settings says otherwise; the Collection is at `/collection`.
+  Today and New each open in one of four views (`web.BROWSE`: Viewer, Photos, Cards, List),
+  chosen on Settings. The viewer's Good and Bad send the statue's place (`at`), and the
+  vote route goes back to it. Nothing is
   rated in the mail itself: its one button, Open in Okimono, goes to the signed page `/rate`
   (`sweep.rate_link`) from fieldkit's `verdict.rate_page` (`web.rate_page`): Good or Bad per
   statue, a second press takes it off. On iPhone and iPad the web page offers a

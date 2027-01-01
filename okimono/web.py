@@ -13,6 +13,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from fieldkit import design, guard, images, metrics, pages, people, photos, runs, scheduler, verdict
+from fieldkit import views as opening
 from fieldkit.db import DB
 
 from . import collection, phone, profile, sources, sweep, views, votes
@@ -24,15 +25,21 @@ HERE = Path(__file__).parent
 MAX_UPLOAD = 5_000_000
 STALE = "Not saved: the likes changed since that page was loaded. Here they are as they are now."
 SAVED = "Saved. The next sweep judges new listings against these lists."
+COLLECTION = "/collection"
 TABS = [
-    ("shelf", "Collection", "/"),
-    ("orders", "On order", "/orders"),
+    ("today", "Today", "/today"),
     ("new", "New", "/new"),
+    ("shelf", "Collection", COLLECTION),
+    ("orders", "On order", "/orders"),
     ("profile", "Likes", "/profile"),
     ("runs", "Runs", "/runs"),
     ("notifications", "Notifications", "/notifications"),
     ("settings", "Settings", "/settings"),
 ]
+# The pages of pictures, each with how it opens until Luke chooses on Settings, and the pages
+# / may open, the first until he chooses.
+BROWSE = [("today", "Today", "viewer", opening.BROWSE), ("new", "New", "cards", opening.BROWSE)]
+HOMES = [("/today", "Today"), ("/new", "New"), (COLLECTION, "Collection")]
 
 
 def mail_rate(db: DB):
@@ -211,7 +218,11 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     def page(request: Request, name: str, nav: str, *, status_code: int = 200, **ctx):
         return tpl.TemplateResponse(request, name, base(nav) | ctx, status_code=status_code)
 
-    @app.get("/", response_class=HTMLResponse)
+    @app.get("/")
+    def home():
+        return RedirectResponse(opening.home(db, HOMES), status_code=307)
+
+    @app.get(COLLECTION, response_class=HTMLResponse)
     def shelf(request: Request, show: str = "", franchise: str = "", vendor: str = "", q: str = ""):
         items = collection.find(db, show, franchise, vendor, q.strip())
         choices = views.shelf_filters(db)
@@ -244,7 +255,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     @app.get("/item/{item_id}", response_class=HTMLResponse)
     def item(request: Request, item_id: str):
         filters = pages.list_filters(request, SHELF_FILTERS)
-        back = pages.href("/", filters)
+        back = pages.href(COLLECTION, filters)
         found = next((i for i in collection.find(db) if i["id"] == item_id), None)
         if not found:
             raise pages.not_found("Piece not found", "Open the Collection", back)
@@ -275,7 +286,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     def today(request: Request):
         mail = views.last_mail_cards(db)
         return page(
-            request, "new.html", "new", picks=mail["picks"], rest=mail["other"], mailed=mail["at"]
+            request, "new.html", "today", picks=mail["picks"], rest=mail["other"], mailed=mail["at"]
         )
 
     @app.post("/listing/{listing_id}/vote")
@@ -284,6 +295,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         rating: str = Form(""),
         back: str = Form("", alias="return"),
         version: int | None = Form(None),
+        at: int | None = Form(None, ge=0),
     ):
         if not votes.shown(db, listing_id):
             raise pages.not_found("Listing not found", "Open New", "/new")
@@ -294,8 +306,12 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
             raise HTTPException(409, "The rating changed. Reload the listing.") from e
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-        # Back to the card that was rated on the list, or to the listing's own page.
-        target = f"/today#l{listing_id}" if back == "/today" else f"/listing/{listing_id}"
+        # Back to where it was rated: its place in the viewer (which sends it), its card on
+        # Today's list, or the listing's own page.
+        if back in ("/today", "/new") and at is not None:
+            target = f"{back}?view=viewer#at{at}"
+        else:
+            target = f"/today#l{listing_id}" if back == "/today" else f"/listing/{listing_id}"
         return RedirectResponse(target, status_code=303)
 
     @app.get("/listing/{listing_id}", response_class=HTMLResponse)
@@ -399,13 +415,10 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     )
 
     pages.notifications_page(app, tpl, db=db)
-    people.mount(
-        app,
-        tpl,
-        db=db,
-        common=s.common,
-        default=True,  # everybody gets the mail until they turn it off
-        context=lambda _request: base("settings"),
+    # everybody gets the mail until they turn it off; the page itself is the one below
+    people.mount(app, db=db, common=s.common, default=True)
+    opening.mount(
+        app, tpl, db=db, pages=BROWSE, homes=HOMES, context=lambda _request: base("settings")
     )
 
     @app.get("/log")
@@ -427,7 +440,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
     async def item_photo(request: Request, item_id: str, file: UploadFile | None = None):
         if db.one("SELECT 1 FROM collection WHERE id = ?", item_id) is None:
             if pages.browser_form(request):
-                back = pages.href("/", pages.list_filters(request, SHELF_FILTERS))
+                back = pages.href(COLLECTION, pages.list_filters(request, SHELF_FILTERS))
                 raise pages.not_found("Piece not found", "Open the Collection", back)
             raise HTTPException(404)
         if file is None:

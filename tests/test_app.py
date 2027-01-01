@@ -613,11 +613,11 @@ def test_the_collection_loads_as_a_whole_and_pages_show_it(env):
         collection.replace(db, [{"id": "X"}])
     assert len(collection.find(db)) == 3  # a refused load changes nothing
     client = TestClient(create_app(s, db))
-    home = client.get("/").text
+    home = client.get("/collection").text
     assert "Turtle statue" in home and "£120.50" in home and "1 with no price" in home
     assert "Dragon statue" in client.get("/orders").text
     assert "Turtle statue" not in client.get("/orders").text
-    assert "Robot" not in client.get("/?show=have").text
+    assert "Robot" not in client.get("/collection?show=have").text
     assert "asked in May" in client.get("/item/T2").text
     assert client.get("/item/T4").status_code == 404
     up = client.post(
@@ -636,7 +636,7 @@ def test_a_piece_shows_its_photo_and_keeps_it_when_the_records_are_reloaded(env,
     client = TestClient(create_app(s, db, start_scheduler=False))
     records = [{"id": "S001", "item": "Turtle statue", "state": "received"}]
     collection.replace(db, records)
-    assert "No photo yet" in client.get("/").text
+    assert "No photo yet" in client.get("/collection").text
     sent = client.post(
         "/item/S001/photo", files={"file": ("a.png", picture("red"))}, follow_redirects=False
     )
@@ -645,7 +645,7 @@ def test_a_piece_shows_its_photo_and_keeps_it_when_the_records_are_reloaded(env,
     assert client.post("/item/S999/photo", files={"file": ("a.png", b"x")}).status_code == 404
     collection.replace(db, records)
     name = collection.find(db)[0]["photo"]
-    assert name and f"/img/{name}" in client.get("/").text
+    assert name and f"/img/{name}" in client.get("/collection").text
     got = client.get(f"/img/{name}")
     assert got.status_code == 200
     assert got.headers["cache-control"] == "private, max-age=31536000, immutable"

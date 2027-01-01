@@ -425,7 +425,7 @@ def test_a_piece_is_worded_as_its_page_words_it(made):
     assert {"label": "Bought", "value": "Sat 20 Dec 2025"} in p["facts"]
     page = client.get("/item/P002").text
     assert "Sat 20 Dec 2025" in page and "Chase: no dispatch date" in page
-    shelf = client.get("/").text
+    shelf = client.get("/collection").text
     assert "Chase: no dispatch date" in shelf and "chase: no dispatch date" not in shelf
 
 
@@ -509,10 +509,40 @@ def test_a_rating_that_is_not_one_changes_nothing(made, listing_id, body, status
     assert db.all("SELECT * FROM votes ORDER BY listing_id") == before
 
 
+def test_today_is_home_and_opens_in_the_viewer_where_a_rating_returns_to_its_place(made):
+    client, db, _ = made
+    seed(db)
+    home = client.get("/", follow_redirects=False)
+    assert (home.status_code, home.headers["location"]) == (307, "/today")
+    page = client.get("/today").text
+    # the viewer over the cards: each of the mail's statues once, with Good, Bad and its place
+    assert 'class="loupe loupe-whole"' in page and page.count('name="at"') == 2
+    assert 'name="return" value="/today"' in page and page.count('<form class="rating"') == 4
+    form = {"rating": "good", "return": "/today", "at": "1"}
+    went = client.post("/listing/7/vote", data=form, follow_redirects=False)
+    assert (went.status_code, went.headers["location"]) == (303, "/today?view=viewer#at1")
+    assert votes.of(db, [7])[7]["rating"] == "good"
+    # a place is only for the two pages with a viewer, and is a number
+    went = client.post("/listing/7/vote", data=form | {"return": "//elsewhere"}, follow_redirects=False)
+    assert went.headers["location"] == "/listing/7"
+    assert client.post("/listing/7/vote", data=form | {"at": "-1"}).status_code == 422
+    # New opens as cards until Settings says otherwise; every view draws the same statues
+    assert "loupe-whole" not in client.get("/new").text
+    assert 'name="return" value="/new"' in client.get("/new?view=viewer").text
+    assert "<table" in client.get("/new?view=list").text
+    assert "grid-big" in client.get("/new?view=photos").text
+    assert "grid-big" not in client.get("/new?view=cards").text
+    settings = client.get("/settings").text
+    assert "Home page" in settings and ">Viewer</option>" in settings
+    saved = client.post("/settings", data={"new": "viewer", "_home": "/collection"}, follow_redirects=False)
+    assert saved.status_code == 303 and "loupe-whole" in client.get("/new").text
+    assert client.get("/", follow_redirects=False).headers["location"] == "/collection"
+
+
 def test_the_last_mail_is_rated_on_its_page(made):
     client, db, _ = made
     seed(db)
-    page = client.get("/today").text
+    page = client.get("/today?view=cards").text
     # the mail's cards only, each with its buttons, showing what is on record; the one
     # rated bad is put away, and its own page still shows the rating
     assert page.count('<form class="rating"') == 2 and "Gull night version" not in page

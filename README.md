@@ -5,6 +5,9 @@ My statue and garage-kit collection, and a daily watch for new listings I might 
 - **Collection** and **On order**: what I own, what I paid, who from, and the orders still to
   chase. The records are built outside the app and loaded as one file; they live in the app's
   database, never in this repository.
+- **Today**: the last email's listings, one photo at a time, with Good and Bad on the keys G and
+  B. It is the home page until Settings says otherwise, and it and New can each open as a
+  viewer, large photos, cards or a list.
 - **New**: listings the shops added, judged against my likes by a model. A daily email carries
   the picks with photos; what each shop answered is on the Runs page. A day with nothing to show is silent, and
   a Monday with nothing says the watch still runs.
