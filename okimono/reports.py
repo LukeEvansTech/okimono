@@ -159,21 +159,27 @@ def shops(con: sqlite3.Connection) -> dict[str, Any]:
     Both are the statue's, so every shop listing it counts it: a pick when any shown listing of
     the statue is one, as its card has it (``twins.cards``), and rated as its earliest rated
     listing is (see ``votes``), whose row SQLite's MIN() picks."""
-    statue = "COALESCE({0}.twin_of, {0}.id)"
+    statue = "COALESCE(l.twin_of, l.id)"
+    rated = (
+        f"SELECT v.rating, MIN(l.id), {statue} statue FROM votes v"
+        f" JOIN listings l ON l.id = v.listing_id WHERE {SHOWN} AND v.rating != '' GROUP BY statue"
+    )
     rows = con.execute(
-        f"WITH cards AS (SELECT {statue.format('l')} statue, MAX(l.liked) liked"  # nosec B608
-        f" FROM listings l WHERE {SHOWN} GROUP BY statue),"
-        f" rated AS (SELECT v.rating, MIN(l.id), {statue.format('l')} statue"
-        f" FROM votes v JOIN listings l ON l.id = v.listing_id"
-        f" WHERE {SHOWN} AND v.rating != '' GROUP BY statue)"
+        f"WITH cards AS (SELECT {statue} statue, MAX(l.liked) liked"  # nosec B608
+        f" FROM listings l WHERE {SHOWN} GROUP BY statue), rated AS ({rated})"
         " SELECT l.source, COUNT(*) n,"
         f" COALESCE(SUM({SHOWN} AND c.liked >= 2), 0) picks,"
         f" COALESCE(SUM({SHOWN} AND r.rating = 'good'), 0) good,"
         f" COALESCE(SUM({SHOWN} AND r.rating = 'bad'), 0) bad"
-        f" FROM listings l LEFT JOIN cards c ON c.statue = {statue.format('l')}"
-        f" LEFT JOIN rated r ON r.statue = {statue.format('l')}"
+        f" FROM listings l LEFT JOIN cards c ON c.statue = {statue}"
+        f" LEFT JOIN rated r ON r.statue = {statue}"
         " GROUP BY l.source ORDER BY n DESC, l.source"
     ).fetchall()
+    # the statues rated, which the columns add up to more than: one in two shops is in both rows
+    said = con.execute(
+        "SELECT COALESCE(SUM(rating = 'good'), 0) good, COALESCE(SUM(rating = 'bad'), 0) bad"
+        f" FROM ({rated})"  # nosec B608
+    ).fetchone()
     return fk.table(
         "Shop hit rate",
         ["Shop", "Listings", "Picks", "Good", "Bad"],
@@ -189,7 +195,8 @@ def shops(con: sqlite3.Connection) -> dict[str, Any]:
         ],
         note="Every listing read from each shop, hidden ones included; a statue two shops list"
         " counts for each. Picks are the listings judged worth a look, with their share of the"
-        " shop's listings. Good and Bad are the ratings given.",
+        " shop's listings. Good and Bad are its listings of the statues rated:"
+        f" {said['good']:,} good and {said['bad']:,} bad in all.",
         empty="No listings read yet.",
     )
 

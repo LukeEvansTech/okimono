@@ -215,6 +215,8 @@ def test_each_shop_counts_its_listings_picks_and_ratings(seeded):
         ],  # one is a pick, and good, as the other shop's listing of it
         [MM, "1", "0 · 0%", "0", "0"],
     ]
+    # three statues rated: the good one is in two rows, and a cleared or hidden rating in none
+    assert one["note"].endswith("the statues rated: 1 good and 2 bad in all.")
 
 
 def test_new_listings_are_counted_in_whole_weeks_without_a_first_read(seeded):
