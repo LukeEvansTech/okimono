@@ -16,7 +16,8 @@ from dataclasses import dataclass
 from typing import Callable
 from urllib.parse import urlsplit
 
-from fieldkit import collect, net
+from fieldkit import collect, health, net
+from fieldkit.db import DB
 
 # Say who is asking. A shop that refuses a client pretending to be a browser answers one that
 # names itself, and a shop that refuses this one is not read at all.
@@ -189,3 +190,13 @@ def detail(source: str, key: str, url: str, image: str = "") -> dict:
             if attempt == 2:
                 raise collect.CollectError("the product page could not be read") from None
     return {}
+
+
+# Whether each shop still works: the alert, the Runs pages, the phone and the metrics.
+WATCH = health.Watch(items=("listing", "listings"))
+
+
+def note(db: DB, run_id: int, got: collect.Outcome) -> None:
+    """Keep everything a shop shows, new or not: a list that collapses is a broken read."""
+    links = [i.key for i in got.items or []]
+    health.note(db, run_id, got.name, listed=len(links), links=links)

@@ -15,7 +15,7 @@ from fastapi.templating import Jinja2Templates
 from fieldkit import design, guard, images, metrics, pages, people, photos, runs, scheduler, verdict
 from fieldkit.db import DB
 
-from . import collection, phone, profile, sweep, views, votes
+from . import collection, phone, profile, sources, sweep, views, votes
 from .config import Settings
 from .db import open_db
 
@@ -395,6 +395,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         tone=mail_tone,
         template="runs.html",
         context=runs_context,
+        sources=sources.WATCH,
     )
 
     pages.notifications_page(app, tpl, db=db)
@@ -513,6 +514,7 @@ def create_app(s: Settings, opened: DB | None = None, start_scheduler: bool = Fa
         db=db,
         schedule=s.schedule,
         tz=s.common.timezone,
+        sources=sources.WATCH,
     )
 
     phone.mount(app, db, s, start, delivered)
