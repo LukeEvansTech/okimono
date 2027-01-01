@@ -174,7 +174,7 @@
     {
       "kind": "table",
       "title": "Shop hit rate",
-      "note": "Every listing read from each shop, hidden ones included; a statue two shops list counts for each. Picks are the listings judged worth a look, with their share of the shop's listings. Good and Bad are the ratings given.",
+      "note": "Every listing read from each shop, hidden ones included; a statue two shops list counts for each. Picks are the listings judged worth a look, with their share of the shop's listings. Good and Bad are its listings of the statues rated: 1 good and 2 bad in all.",
       "empty": "No listings read yet.",
       "head": ["Shop", "Listings", "Picks", "Good", "Bad"],
       "rows": [
