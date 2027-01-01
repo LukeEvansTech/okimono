@@ -1,0 +1,238 @@
+"""The Reports page's figures, as the sections ``fieldkit.reports`` draws and the phone reads.
+
+A piece counts while it is kept: on the shelf or on order. A cancelled or refunded order is in
+one tile and nothing else. Pounds are what was paid, which for an order may be a deposit. Nothing
+here knows what a piece is worth now, and a listing's price is overwritten, so it has no history."""
+
+from __future__ import annotations
+
+import datetime as dt
+import sqlite3
+import statistics
+from typing import Any, Callable
+
+from fieldkit import pages
+from fieldkit import reports as fk
+
+from . import collection, views
+
+TOP = 10  # the most rows a ranking shows
+POUNDS = [100, 200, 400, 800, 1600]  # each band double the last
+BATCH = 200  # an ordinary read stores 100 listings at most: one with more caught up on a gap
+WEEKS = 12  # how far back the weekly chart goes
+SHOWN = "l.judged IS NOT NULL AND l.dropped = 0"  # SQL: a listing with a page
+
+
+def _pounds(value: float) -> str:
+    return views.gbp(round(value))
+
+
+def _paid(paid: float, priced: int, pieces: int) -> str:
+    """A bar's words: the pounds and the pieces they were paid for, "2 of 3 pieces" when some
+    have no price. Kept short: on a phone the longest leaves every bar of its chart the rest."""
+    words = pages.count(pieces, "piece")
+    if not priced:
+        return f"No price · {words}"
+    return f"{_pounds(paid)} · " + (words if priced == pieces else f"{priced} of {words}")
+
+
+def _sums(kept: list[sqlite3.Row], key: Callable[[sqlite3.Row], str]) -> dict[str, list[Any]]:
+    """Pounds paid, pieces with a price and pieces, for each value ``key`` gives; '' is left out."""
+    out: dict[str, list[Any]] = {}
+    for r in kept:
+        name = key(r)
+        if not name:
+            continue
+        sums = out.setdefault(name, [0.0, 0, 0])
+        sums[2] += 1
+        if r["gbp_paid"] is not None:
+            sums[0] += r["gbp_paid"]
+            sums[1] += 1
+    return out
+
+
+def glance(every: list[sqlite3.Row], kept: list[sqlite3.Row]) -> dict[str, Any]:
+    """The tiles: what was paid, a typical and the dearest piece, and the orders that fell through."""
+    if not every:
+        return fk.stats("Collection", [], empty="The collection has not been loaded yet.")
+    paid = [r["gbp_paid"] for r in kept if r["gbp_paid"] is not None]
+    shelf = [
+        r["gbp_paid"]
+        for r in kept
+        if r["gbp_paid"] is not None and collection.group(r["state"]) == "have"
+    ]
+    typical: tuple[Any, ...] = ("Typical piece", None)
+    dearest: tuple[Any, ...] = ("Dearest piece", None)
+    if shelf:
+        median = _pounds(statistics.median(shelf))
+        typical = (typical[0], median, f"median of {len(shelf):,} on the shelf")
+        dearest = (dearest[0], _pounds(max(shelf)), "on the shelf")
+    return fk.stats(
+        "Collection",
+        [
+            ("Paid", _pounds(sum(paid)), f"{len(paid):,} of {len(kept):,} pieces have a price"),
+            typical,
+            dearest,
+            ("Cancelled or refunded", len(every) - len(kept), f"of {len(every):,} orders"),
+        ],
+        note="Pieces on the shelf or on order. Cancelled and refunded orders are left out of"
+        " every figure but their own.",
+    )
+
+
+def by_year(kept: list[sqlite3.Row]) -> dict[str, Any]:
+    """Pounds paid for the pieces bought in each year, in year order."""
+
+    def year(r: sqlite3.Row) -> str:
+        y = r["bought"][:4]
+        return y if len(y) == 4 and y.isdecimal() else ""  # the date is the file's own text
+
+    years = _sums(kept, year)
+    covered = sum(priced for _, priced, _ in years.values())
+    note = "Pounds paid for the pieces bought in each year."
+    if covered < len(kept):
+        note += (
+            f" Covers {covered:,} of {len(kept):,} pieces: the ones with a price paid and a"
+            " date bought."
+        )
+    return fk.bars(
+        "Spend by year",
+        [
+            (y, round(paid), _paid(paid, priced, n))
+            for y, (paid, priced, n) in sorted(years.items())
+        ],
+        note=note,
+        empty="No piece has a date bought yet.",
+    )
+
+
+def spend(kept: list[sqlite3.Row], column: str, noun: str) -> dict[str, Any]:
+    """Pounds paid per franchise, seller or maker, the most first, at most ``TOP`` of them."""
+    named = {k: v for k, v in _sums(kept, lambda r: r[column]).items() if v[1]}
+    ranked = sorted(named.items(), key=lambda kv: (-kv[1][0], kv[0]))[:TOP]
+    covered = sum(priced for _, (_, priced, _) in ranked)
+    cover = f"{covered:,} of {len(kept):,} pieces"
+    if len(named) > TOP:
+        note = (
+            f"The {TOP} {noun}s with the most paid, of {len(named):,}. They cover {cover}:"
+            " the ones with a price paid."
+        )
+    else:
+        note = f"Covers {cover}: the ones with a {noun} set and a price paid."
+    return fk.bars(
+        f"Spend by {noun}",
+        [(name, round(paid), _paid(paid, priced, n)) for name, (paid, priced, n) in ranked],
+        note=note,
+        empty=f"No piece has a {noun} and a price yet.",
+    )
+
+
+def per_piece(kept: list[sqlite3.Row]) -> dict[str, Any]:
+    """How the prices of the pieces on the shelf are spread. An order may have only a deposit."""
+    shelf = [r["gbp_paid"] for r in kept if collection.group(r["state"]) == "have"]
+    prices = [p for p in shelf if p is not None]
+    note = (
+        f"Covers {len(prices):,} of {len(shelf):,} pieces on the shelf: the ones with a price"
+        " paid. Pieces on order are left out, as a deposit is not a price."
+    )
+    return fk.bars(
+        "Price per piece",
+        [(band, n, pages.count(n, "piece")) for band, n in fk.bands(prices, POUNDS, money="£")],
+        note=note,
+        empty="No piece on the shelf has a price yet.",
+    )
+
+
+def shops(con: sqlite3.Connection) -> dict[str, Any]:
+    """Each shop's listings, how many were picks, and how the statues among them were rated.
+    A rating is the statue's, its earliest rated listing's (see ``votes``), whose row SQLite's
+    MIN() picks: every shop listing the statue counts it."""
+    rows = con.execute(
+        "WITH rated AS (SELECT v.rating, MIN(m.id), COALESCE(m.twin_of, m.id) statue"
+        " FROM votes v JOIN listings m ON m.id = v.listing_id"
+        " WHERE m.judged IS NOT NULL AND m.dropped = 0 AND v.rating != '' GROUP BY statue)"
+        " SELECT l.source, COUNT(*) n,"
+        f" COALESCE(SUM({SHOWN} AND l.liked >= 2), 0) picks,"  # nosec B608
+        f" COALESCE(SUM({SHOWN} AND r.rating = 'good'), 0) good,"
+        f" COALESCE(SUM({SHOWN} AND r.rating = 'bad'), 0) bad"
+        " FROM listings l LEFT JOIN rated r ON r.statue = COALESCE(l.twin_of, l.id)"
+        " GROUP BY l.source ORDER BY n DESC, l.source"
+    ).fetchall()
+    return fk.table(
+        "Shop hit rate",
+        ["Shop", "Listings", "Picks", "Good", "Bad"],
+        [
+            (
+                r["source"],
+                f"{r['n']:,}",
+                f"{r['picks']:,} · {round(100 * r['picks'] / r['n'])}%",
+                f"{r['good']:,}",
+                f"{r['bad']:,}",
+            )
+            for r in rows
+        ],
+        note="Every listing read from each shop, hidden ones included; a statue two shops list"
+        " counts for each. Picks are the listings judged worth a look, with their share of the"
+        " shop's listings. Good and Bad are the ratings given.",
+        empty="No listings read yet.",
+    )
+
+
+def weekly(con: sqlite3.Connection, tz: str, now: dt.datetime) -> dict[str, Any]:
+    """Listings first seen in each whole week. A shop's first read is what it already listed,
+    not that many new listings, so it is left out."""
+    new = (
+        " FROM listings l JOIN seen_sources b ON b.source = l.source"
+        " WHERE l.first_seen > b.baselined"
+    )
+    stamps = [r["first_seen"] for r in con.execute(f"SELECT l.first_seen{new}")]  # nosec B608
+    note = (
+        "Listings first seen in each whole week, Monday to Sunday, hidden ones included. What"
+        " a shop already listed when it was first read is left out, and so is the week in"
+        " progress."
+    )
+    # the largest single read the chart or the week in progress holds
+    since = (now - dt.timedelta(weeks=WEEKS + 1)).strftime("%Y-%m-%d")
+    most = con.execute(
+        f"SELECT l.source, l.first_seen, COUNT(*) n{new} AND l.first_seen >= ?"  # nosec B608
+        " GROUP BY l.source, l.first_seen ORDER BY n DESC LIMIT 1",
+        (since,),
+    ).fetchone()
+    if most and most["n"] >= BATCH:
+        note += (
+            f" {most['n']:,} came in one read of {most['source']} on"
+            f" {pages.day(most['first_seen'], tz)}, which lifts its week: a shop read again after"
+            " a gap adds the days it missed at once."
+        )
+    return fk.weekly(
+        "New listings each week",
+        stamps,
+        noun="listing",
+        weeks=WEEKS,
+        tz=tz,
+        now=now,
+        note=note,
+        empty="No whole week of watching yet.",
+    )
+
+
+def build(
+    con: sqlite3.Connection, tz: str = "UTC", now: dt.datetime | None = None
+) -> list[dict[str, Any]]:
+    """Every section, the most telling first, all read on ``con`` so they are of one moment.
+    ``now`` is for a test that must not hang on the clock."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    every = con.execute(
+        "SELECT maker, vendor, franchise, state, bought, gbp_paid FROM collection"
+    ).fetchall()
+    kept = [r for r in every if collection.group(r["state"]) != "closed"]
+    return [
+        glance(every, kept),
+        by_year(kept),
+        spend(kept, "franchise", "franchise"),
+        spend(kept, "vendor", "seller"),
+        spend(kept, "maker", "maker"),
+        per_piece(kept),
+        shops(con),
+        weekly(con, tz, now),
+    ]

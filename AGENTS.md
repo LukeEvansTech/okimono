@@ -7,6 +7,7 @@ holds what the code does not say.
   alert, then mark seen). Rules: `profile.py`. Model prompts and verdict parsing: `judge.py`.
   The collection: `collection.py`. Sources: `sources.py`. Pages: `web.py` and `templates/`.
   Luke's own ratings of listings: `votes.py`.
+  The Reports page's queries: `reports.py`, drawn and served to the phone by fieldkit's `reports`.
   The phone's JSON under `/api/v1`: `phone.py`. What a page shows and its words live once in
   `views.py`, read by the pages and the JSON alike; `tests/fixtures/phone/` holds the recorded
   answers the iPhone app decodes. The scheduler, storage
@@ -81,6 +82,12 @@ Where the app departs from the shared spec (fieldkit `APP.md`), and why:
   screen reads and presses through `/api/v1/rate`, served by the same call. A mail with no
   listings opens New instead, through fieldkit's `/open`. `/mail/rate` (`web.mail_rate`) only
   serves the Good and Bad links in mails sent before 2026-12-15; remove it after 2027-01-15.
+- **Reports count what is kept, and say what they cover.** A piece counts while it is on the
+  shelf or on order; a cancelled or refunded order is in one tile only. A section with only part
+  of the data (no price, no date, no franchise) says how much in its note, and a bar says
+  "2 of 3 pieces". What was paid for an order may be a deposit, so only the shelf's prices are
+  spread into bands. A shop's first read is left out of the weekly count. Nothing there implies
+  a market value or a listing's price history: neither is stored.
 - **The phone's New badge counts what was not looked at.** `listings.seen` holds when the phone
   first reported a listing (`POST /api/v1/new/seen`); a statue counts as unseen only while none of
   its listings was seen and it has no rating, and looking removes nothing from New.

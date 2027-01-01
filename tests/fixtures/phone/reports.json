@@ -1,0 +1,250 @@
+{
+  "generated": "2026-03-18T12:00:00Z",
+  "sections": [
+    {
+      "kind": "stats",
+      "title": "Collection",
+      "note": "Pieces on the shelf or on order. Cancelled and refunded orders are left out of every figure but their own.",
+      "empty": "Nothing to show yet.",
+      "items": [
+        {
+          "label": "Paid",
+          "value": "£2,860",
+          "note": "6 of 8 pieces have a price"
+        },
+        {
+          "label": "Typical piece",
+          "value": "£320",
+          "note": "median of 5 on the shelf"
+        },
+        {
+          "label": "Dearest piece",
+          "value": "£1,700",
+          "note": "on the shelf"
+        },
+        {
+          "label": "Cancelled or refunded",
+          "value": "2",
+          "note": "of 10 orders"
+        }
+      ]
+    },
+    {
+      "kind": "bars",
+      "title": "Spend by year",
+      "note": "Pounds paid for the pieces bought in each year. Covers 5 of 8 pieces: the ones with a price paid and a date bought.",
+      "empty": "No piece has a date bought yet.",
+      "rows": [
+        {
+          "label": "2023",
+          "value": 0,
+          "text": "No price · 1 piece",
+          "share": 0.0
+        },
+        {
+          "label": "2024",
+          "value": 470,
+          "text": "£470 · 2 pieces",
+          "share": 0.2626
+        },
+        {
+          "label": "2025",
+          "value": 1790,
+          "text": "£1,790 · 2 of 3 pieces",
+          "share": 1.0
+        },
+        {
+          "label": "2026",
+          "value": 200,
+          "text": "£200 · 1 piece",
+          "share": 0.1117
+        }
+      ]
+    },
+    {
+      "kind": "bars",
+      "title": "Spend by franchise",
+      "note": "Covers 5 of 8 pieces: the ones with a franchise set and a price paid.",
+      "empty": "No piece has a franchise and a price yet.",
+      "rows": [
+        {
+          "label": "Sky Pirates",
+          "value": 2170,
+          "text": "£2,170 · 3 of 4 pieces",
+          "share": 1.0
+        },
+        {
+          "label": "Moon Knights",
+          "value": 290,
+          "text": "£290 · 2 pieces",
+          "share": 0.1336
+        }
+      ]
+    },
+    {
+      "kind": "bars",
+      "title": "Spend by seller",
+      "note": "Covers 5 of 8 pieces: the ones with a seller set and a price paid.",
+      "empty": "No piece has a seller and a price yet.",
+      "rows": [
+        {
+          "label": "Example Collectibles",
+          "value": 2020,
+          "text": "£2,020 · 2 of 4 pieces",
+          "share": 1.0
+        },
+        {
+          "label": "Sample Figures",
+          "value": 240,
+          "text": "£240 · 2 pieces",
+          "share": 0.1188
+        },
+        {
+          "label": "Made-up Market",
+          "value": 200,
+          "text": "£200 · 1 piece",
+          "share": 0.099
+        }
+      ]
+    },
+    {
+      "kind": "bars",
+      "title": "Spend by maker",
+      "note": "Covers 5 of 8 pieces: the ones with a maker set and a price paid.",
+      "empty": "No piece has a maker and a price yet.",
+      "rows": [
+        {
+          "label": "Example Works",
+          "value": 2170,
+          "text": "£2,170 · 3 of 4 pieces",
+          "share": 1.0
+        },
+        {
+          "label": "Invented Studio",
+          "value": 490,
+          "text": "£490 · 2 of 3 pieces",
+          "share": 0.2258
+        }
+      ]
+    },
+    {
+      "kind": "bars",
+      "title": "Price per piece",
+      "note": "Covers 5 of 6 pieces on the shelf: the ones with a price paid. Pieces on order are left out, as a deposit is not a price.",
+      "empty": "No piece on the shelf has a price yet.",
+      "rows": [
+        {
+          "label": "Under £100",
+          "value": 1,
+          "text": "1 piece",
+          "share": 1.0
+        },
+        {
+          "label": "£100 to £200",
+          "value": 1,
+          "text": "1 piece",
+          "share": 1.0
+        },
+        {
+          "label": "£200 to £400",
+          "value": 1,
+          "text": "1 piece",
+          "share": 1.0
+        },
+        {
+          "label": "£400 to £800",
+          "value": 1,
+          "text": "1 piece",
+          "share": 1.0
+        },
+        {
+          "label": "£800 to £1,600",
+          "value": 0,
+          "text": "0 pieces",
+          "share": 0.0
+        },
+        {
+          "label": "£1,600 or more",
+          "value": 1,
+          "text": "1 piece",
+          "share": 1.0
+        }
+      ]
+    },
+    {
+      "kind": "table",
+      "title": "Shop hit rate",
+      "note": "Every listing read from each shop, hidden ones included; a statue two shops list counts for each. Picks are the listings judged worth a look, with their share of the shop's listings. Good and Bad are the ratings given.",
+      "empty": "No listings read yet.",
+      "head": ["Shop", "Listings", "Picks", "Good", "Bad"],
+      "rows": [
+        ["Example Collectibles", "8", "4 · 50%", "1", "1"],
+        ["Sample Figures", "4", "2 · 50%", "1", "1"],
+        ["Made-up Market", "1", "0 · 0%", "0", "0"]
+      ]
+    },
+    {
+      "kind": "trend",
+      "title": "New listings each week",
+      "note": "Listings first seen in each whole week, Monday to Sunday, hidden ones included. What a shop already listed when it was first read is left out, and so is the week in progress.",
+      "empty": "No whole week of watching yet.",
+      "panels": [
+        {
+          "title": "",
+          "sentence": "3 listings in the last whole week, against 3 in the week before.",
+          "tone": "plain",
+          "emptyText": "No whole week of watching yet.",
+          "points": [
+            {
+              "at": "2026-02-23",
+              "value": 1.0,
+              "label": "Week of 23 Feb 2026 · 1 listing"
+            },
+            {
+              "at": "2026-03-02",
+              "value": 3.0,
+              "label": "Week of 2 Mar 2026 · 3 listings"
+            },
+            {
+              "at": "2026-03-09",
+              "value": 3.0,
+              "label": "Week of 9 Mar 2026 · 3 listings"
+            }
+          ],
+          "ticks": [
+            {
+              "value": 1.0,
+              "label": "1"
+            },
+            {
+              "value": 2.0,
+              "label": "2"
+            },
+            {
+              "value": 3.0,
+              "label": "3"
+            }
+          ],
+          "refs": [],
+          "line": {
+            "points": [
+              {
+                "at": "2026-02-23",
+                "value": 1.0
+              },
+              {
+                "at": "2026-03-02",
+                "value": 3.0
+              },
+              {
+                "at": "2026-03-09",
+                "value": 3.0
+              }
+            ]
+          }
+        }
+      ],
+      "figuresLabel": "Show the figures"
+    }
+  ]
+}
