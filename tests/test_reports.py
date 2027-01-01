@@ -209,7 +209,41 @@ def test_one_large_read_is_named(seeded, monkeypatch):
     for lid in (20, 21, 22):
         listing(db, lid, SF, "2026-03-13 19:00:00")
     note = section(db, "New listings each week")["note"]
-    assert "3 came in one read of Sample Figures on Fri 13 Mar 2026: a shop read again" in note
+    assert note.endswith(
+        " 3 came in one read of Sample Figures on Fri 13 Mar 2026, which lifts its week."
+    )
+
+
+def test_a_large_read_after_failed_ones_says_how_many(seeded, monkeypatch):
+    _, db = seeded
+    monkeypatch.setattr(reports, "BATCH", 3)
+    for lid in (20, 21, 22):
+        listing(db, lid, SF, "2026-03-13 19:00:00")
+    for run, (day, error) in enumerate(
+        [(9, None), (10, "Timeout"), (11, "Timeout"), (14, None)], 1
+    ):
+        db.run(
+            "INSERT INTO runs (id, started, status) VALUES (?, ?, 'partial')",
+            run,
+            f"2026-03-{day:02} 07:00:00",
+        )
+        db.run("INSERT INTO run_sources (run_id, name, error) VALUES (?, ?, ?)", run, SF, error)
+        db.run("INSERT INTO run_sources (run_id, name, error) VALUES (?, ?, 'Timeout')", run, EC)
+    note = section(db, "New listings each week")["note"]
+    assert note.endswith(
+        " on Fri 13 Mar 2026, after 2 sweeps that could not read it: that week stands high and"
+        " the ones before it low."
+    )
+
+
+def test_a_large_read_of_a_week_drawn_is_named_before_a_larger_one_this_week(seeded, monkeypatch):
+    _, db = seeded
+    monkeypatch.setattr(reports, "BATCH", 3)
+    for lid in (20, 21, 22):
+        listing(db, lid, SF, "2026-03-13 19:00:00")
+    for lid in (30, 31, 32, 33):
+        listing(db, lid, EC, "2026-03-17 19:00:00")  # the week in progress
+    assert " 3 came in one read of Sample Figures" in section(db, "New listings each week")["note"]
 
 
 def test_a_large_read_before_the_first_week_drawn_is_not_named(seeded, monkeypatch):

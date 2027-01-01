@@ -7,7 +7,8 @@ holds what the code does not say.
   alert, then mark seen). Rules: `profile.py`. Model prompts and verdict parsing: `judge.py`.
   The collection: `collection.py`. Sources: `sources.py`. Pages: `web.py` and `templates/`.
   Luke's own ratings of listings: `votes.py`.
-  The Reports page's queries: `reports.py`, drawn and served to the phone by fieldkit's `reports`.
+  The Reports page's queries: `reports.py`, drawn by fieldkit's `reports`, which sends the same
+  sections at `/api/v1/reports`.
   The phone's JSON under `/api/v1`: `phone.py`. What a page shows and its words live once in
   `views.py`, read by the pages and the JSON alike; `tests/fixtures/phone/` holds the recorded
   answers the iPhone app decodes. The scheduler, storage

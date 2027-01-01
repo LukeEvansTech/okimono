@@ -1,4 +1,4 @@
-"""The Reports page's figures, as the sections ``fieldkit.reports`` draws and the phone reads.
+"""The Reports page's figures, as the sections ``fieldkit.reports`` draws and sends the phone.
 
 A piece counts while it is kept: on the shelf or on order. A cancelled or refunded order is in
 one tile and nothing else. Pounds are what was paid, which for an order may be a deposit. Nothing
@@ -210,19 +210,40 @@ def weekly(con: sqlite3.Connection, tz: str, now: dt.datetime) -> dict[str, Any]
     points = one["panels"][0]["points"]
     if not points:
         return one
-    # the largest single read since the first week drawn, the week in progress included
-    first = dt.datetime.combine(dt.date.fromisoformat(points[0]["at"]), dt.time(), ZoneInfo(tz))
+
+    def stamp(monday: str, weeks: int = 0) -> str:
+        """The start of a week drawn, as the listings' stamps are written (UTC)."""
+        day = dt.date.fromisoformat(monday) + dt.timedelta(weeks=weeks)
+        at = dt.datetime.combine(day, dt.time(), ZoneInfo(tz)).astimezone(dt.timezone.utc)
+        return at.strftime("%Y-%m-%d %H:%M:%S")
+
+    # The largest single read of the weeks drawn, else of the week in progress: it is not
+    # drawn yet, and the weeks the read caught up on are.
     most = con.execute(
         f"SELECT l.source, l.first_seen, COUNT(*) n{new} AND l.first_seen >= ?"  # nosec B608
-        " GROUP BY l.source, l.first_seen ORDER BY n DESC LIMIT 1",
-        (first.astimezone(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),),
+        " GROUP BY l.source, l.first_seen HAVING n >= ?"
+        " ORDER BY l.first_seen >= ?, n DESC LIMIT 1",
+        (stamp(points[0]["at"]), BATCH, stamp(points[-1]["at"], 1)),
     ).fetchone()
-    if most and most["n"] >= BATCH:
-        one["note"] += (
-            f" {most['n']:,} came in one read of {most['source']} on"
-            f" {pages.day(most['first_seen'], tz)}: a shop read again after a gap adds the days it"
-            " missed at once, so that week stands high and the ones before it low."
-        )
+    if not most:
+        return one
+    # The run history says whether it followed a gap: the sweeps that could not read the shop
+    # since the last one that did.
+    reads = "FROM run_sources s JOIN runs r ON r.id = s.run_id WHERE s.name = ?1 AND r.started < ?2"
+    missed = con.execute(
+        f"SELECT COUNT(*) n {reads} AND s.error IS NOT NULL AND r.started > COALESCE("  # nosec B608
+        f"(SELECT MAX(r.started) {reads} AND s.error IS NULL), '')",
+        (most["source"], most["first_seen"]),
+    ).fetchone()["n"]
+    one["note"] += (
+        f" {most['n']:,} came in one read of {most['source']} on"
+        f" {pages.day(most['first_seen'], tz)}"
+    ) + (
+        f", after {pages.count(missed, 'sweep')} that could not read it: that week stands high"
+        " and the ones before it low."
+        if missed
+        else ", which lifts its week."
+    )
     return one
 
 
