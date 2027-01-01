@@ -37,19 +37,20 @@ def _paid(paid: float, priced: int, pieces: int) -> str:
     return f"{_pounds(paid)} · " + (words if priced == pieces else f"{priced} of {words}")
 
 
-def _sums(kept: list[sqlite3.Row], key: Callable[[sqlite3.Row], str]) -> dict[str, list[Any]]:
-    """Pounds paid, pieces with a price and pieces, for each value ``key`` gives; '' is left out."""
-    out: dict[str, list[Any]] = {}
+def _sums(
+    kept: list[sqlite3.Row], key: Callable[[sqlite3.Row], str]
+) -> dict[str, tuple[float, int, int]]:
+    """Pounds paid, pieces with a price and pieces, for each value ``key`` gives; '' is left out.
+    Added up by ``sum`` as the Paid tile is, so the same pieces never come to a pound apart."""
+    prices: dict[str, list[float]] = {}
+    pieces: dict[str, int] = {}
     for r in kept:
         name = key(r)
         if not name:
             continue
-        sums = out.setdefault(name, [0.0, 0, 0])
-        sums[2] += 1
-        if r["gbp_paid"] is not None:
-            sums[0] += r["gbp_paid"]
-            sums[1] += 1
-    return out
+        pieces[name] = pieces.get(name, 0) + 1
+        prices.setdefault(name, []).extend([] if r["gbp_paid"] is None else [r["gbp_paid"]])
+    return {name: (sum(prices[name]), len(prices[name]), n) for name, n in pieces.items()}
 
 
 def glance(every: list[sqlite3.Row], kept: list[sqlite3.Row]) -> dict[str, Any]:
@@ -81,11 +82,13 @@ def glance(every: list[sqlite3.Row], kept: list[sqlite3.Row]) -> dict[str, Any]:
     )
 
 
-def by_year(kept: list[sqlite3.Row]) -> dict[str, Any]:
+def by_year(kept: list[sqlite3.Row], tz: str) -> dict[str, Any]:
     """Pounds paid for the pieces bought in each year, in year order."""
 
     def year(r: sqlite3.Row) -> str:
-        y = r["bought"][:4]
+        # the year of the day the Collection shows; a month alone ("2023-07") is no day
+        day = pages.day(r["bought"], tz)
+        y = r["bought"][:4] if day == pages.UNKNOWN else day[-4:]
         return y if len(y) == 4 and y.isdecimal() else ""  # the date is the file's own text
 
     years = _sums(kept, year)
@@ -229,9 +232,10 @@ def weekly(con: sqlite3.Connection, tz: str, now: dt.datetime) -> dict[str, Any]
         return one
     # The run history says whether it followed a gap: the sweeps that could not read the shop
     # since the last one that did. Only sweeps over before the read: the one that made it began
-    # before it too, and read the shop.
+    # before it too, and read the shop. An interrupted one is marked over when it began.
     reads = (
-        "FROM run_sources s JOIN runs r ON r.id = s.run_id WHERE s.name = ?1 AND r.finished < ?2"
+        "FROM run_sources s JOIN runs r ON r.id = s.run_id"
+        " WHERE s.name = ?1 AND r.finished < ?2 AND r.status != 'interrupted'"
     )
     missed = con.execute(
         f"SELECT COUNT(*) n {reads} AND s.error IS NOT NULL AND r.started > COALESCE("  # nosec B608
@@ -262,7 +266,7 @@ def build(
     kept = [r for r in every if collection.group(r["state"]) != "closed"]
     return [
         glance(every, kept),
-        by_year(kept),
+        by_year(kept, tz),
         spend(kept, "franchise", "franchise"),
         spend(kept, "vendor", "seller"),
         spend(kept, "maker", "maker"),

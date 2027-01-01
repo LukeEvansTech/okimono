@@ -133,6 +133,24 @@ def test_spend_by_year_says_which_pieces_have_no_price(seeded):
     )
 
 
+def test_a_year_and_the_tile_add_the_same_prices_to_the_same_pound(blank):
+    _, db = blank
+    paid = [175.90, 75.90, 75.90, 160.80]  # £488.50, which two ways of adding round apart
+    collection.replace(
+        db, [piece(f"P{n}", "received", "2025-04-01", p) for n, p in enumerate(paid)]
+    )
+    tile = section(db, "Collection")["items"][0]["value"]
+    assert section(db, "Spend by year")["rows"][0]["text"] == f"{tile} · 4 pieces"
+
+
+def test_a_year_is_the_one_the_collection_shows(blank):
+    _, db = blank
+    collection.replace(db, [piece("P1", "received", "2026-01-01T00:30:00+01:00", 100)])
+    with db.tx() as con:
+        (row,) = reports.build(con, tz="Europe/London", now=NOW)[1]["rows"]
+    assert row["label"] == "2025"  # half past eleven the night before, in London
+
+
 def test_spend_by_franchise_seller_and_maker(seeded):
     _, db = seeded
     one = section(db, "Spend by franchise")
@@ -219,14 +237,15 @@ def test_a_large_read_after_failed_ones_says_how_many(seeded, monkeypatch):
     monkeypatch.setattr(reports, "BATCH", 3)
     for lid in (20, 21, 22):
         listing(db, lid, SF, "2026-03-13 07:00:20")
-    # read, not read twice, then read again by the sweep that stored the three
-    for run, (day, error) in enumerate(
-        [(9, None), (10, "Timeout"), (11, "Timeout"), (13, None)], 1
-    ):
+    # read, not read twice, then read again by the sweep that stored the three; and between,
+    # a sweep cut off after it read the shop, which a restart marks over when it began
+    reads = [(9, None), (10, "Timeout"), (11, "Timeout"), (12, None), (13, None)]
+    for run, (day, error) in enumerate(reads, 1):
         at = f"2026-03-{day:02} 07:0"
+        over, status = (f"{at}0:00", "interrupted") if day == 12 else (f"{at}1:00", "partial")
         db.run(
-            "INSERT INTO runs (id, started, finished, status) VALUES (?, ?, ?, 'partial')",
-            *(run, f"{at}0:00", f"{at}1:00"),
+            "INSERT INTO runs (id, started, finished, status) VALUES (?, ?, ?, ?)",
+            *(run, f"{at}0:00", over, status),
         )
         db.run("INSERT INTO run_sources (run_id, name, error) VALUES (?, ?, ?)", run, SF, error)
         db.run("INSERT INTO run_sources (run_id, name, error) VALUES (?, ?, 'Timeout')", run, EC)
