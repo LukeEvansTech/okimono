@@ -588,17 +588,24 @@ def render(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         "web": (
             (c.link("/mail"), "Read this on the web")
             if picks or rest
-            else (c.link("/new"), "Open Okimono")
+            else (mail.open_link(c, "/new", "new"), "Open Okimono")
         ),
     }
     ctx["open"] = rate or mail.open_link(c, "/new", "new")
-    ctx["link"] = c.link
     tpl = ENV.get_template("mail.html")
     html = mail.render(
-        tpl, count=len(picks) + len(rest), src=photos.src, icon=photos.src("icon"), **ctx
+        tpl,
+        count=len(picks) + len(rest),
+        src=photos.src,
+        icon=photos.src("icon"),
+        listing=lambda i: mail.open_link(c, f"/listing/{i}", f"listings/{i}"),
+        **ctx,
     )
     web = tpl.render(
-        src=lambda k: f"/img/{k}" if k else "", icon="/design/icons/okimono.svg", **ctx
+        src=lambda k: f"/img/{k}" if k else "",
+        icon="/design/icons/okimono.svg",
+        listing=lambda i: c.link(f"/listing/{i}"),
+        **ctx,
     )
     text = "\n".join(
         [subject, "", f"Open in Okimono: {ctx['open']}", ""]
