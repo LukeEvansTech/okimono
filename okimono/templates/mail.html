@@ -6,7 +6,7 @@
     {% if r.shops and r.shops | length > 1 %}
       {% for x in r.shops %}{% set _ = places.append((x.source, x.price or "No price shown", x.url)) %}{% endfor %}
     {% endif %}
-    {{ m.item(d, r.name, link('/listing/' ~ r.id), src(r.photo), r.price, "" if places else r.source, "Open listing", reason, "ok", true, places=places) }}
+    {{ m.item(d, r.name, listing(r.id), src(r.photo), r.price, "" if places else r.source, "Open listing", reason, "ok", true, places=places) }}
   {% endmacro %}
   {% for r in picks %}{{ card(r, r.reason) }}{% endfor %}
   {% if rest %}

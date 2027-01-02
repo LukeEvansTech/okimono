@@ -774,6 +774,8 @@ def test_pages_mail_and_alert_follow_the_shared_design(env, monkeypatch):
     assert "Turtle statue" in rating and 'value="good"' in rating and 'value="bad"' in rating
     heartbeat = sweep.render(s, [], [], [], "Okimono: nothing new", "Nothing new")[0]
     assert "Open Okimono" in heartbeat and "/mail" not in heartbeat and "/today" not in heartbeat
+    opens = "https://okimono.example.test/open?to="
+    assert heartbeat.count(f'href="{opens}%2Fnew&amp;phone=new"') == 2  # the button and the foot
     # with nothing to rate the button goes to New: the web page, offering the app on mobile
     # regardless of which phone last called the API.
     to = unescape(heartbeat.split('href="https://okimono.example.test/open?')[1].split('"')[0])
@@ -1024,7 +1026,9 @@ def test_a_mail_of_sixty_statues_is_not_cut_off_by_gmail(env):
     assert len(photos.parts) == 61 and html.count(">Shop</a>") == 120
     assert "Compact view · 60 items" in html and len(html.encode()) <= sweep.mail.CLIPPED
     assert "Compact view" not in web and len(web.encode()) > sweep.mail.CLIPPED
-    assert all(f"/listing/{i}" in html and f"/listing/{i}" in text for i in range(1000, 1060))
+    for i in range(1000, 1060):  # the phone app's page from the mail, the web's from its copy
+        assert f"/open?to=%2Flisting%2F{i}&amp;phone=listings%2F{i}" in html
+        assert f'/listing/{i}"' in web and f"/listing/{i}" in text
 
 
 def test_a_pair_the_model_calls_different_stays_two_cards(pairs):
