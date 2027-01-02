@@ -9,7 +9,7 @@ anyio==4.17.0
     #   fastapi
     #   httpx
     #   starlette
-apprise==2.4.0
+apprise==2.5.0
     # via fieldkit
 certifi==2026.11.20
     # via
